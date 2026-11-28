@@ -130,6 +130,22 @@ function stripLeadingZeros(val) {
   return stripped || '0';
 }
 
+// Bancaribe antepone '94' (Pago Móvil, 14 dígitos) o '310' (Transferencia inmediata, 11 dígitos)
+function stripBancaribePrefix(val) {
+  const s = normRef(val);
+  if (/^94\d{12}$/.test(s)) return stripLeadingZeros(s.slice(2));
+  if (/^310\d{8}$/.test(s)) return stripLeadingZeros(s.slice(3));
+  return stripLeadingZeros(s);
+}
+
+function diffDaysYmd(ymdFrom, ymdTo) {
+  if (!ymdFrom || !ymdTo) return NaN;
+  const a = Date.parse(ymdFrom + 'T00:00:00Z');
+  const b = Date.parse(ymdTo + 'T00:00:00Z');
+  if (isNaN(a) || isNaN(b)) return NaN;
+  return Math.round((b - a) / 86400000);
+}
+
 function parseNum(val) {
   if (val === null || val === undefined || val === '') return NaN;
   if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
@@ -199,6 +215,8 @@ function parseArgs(argv) {
     out: null,
     apply: false,
     ajustarAlSaldo: false,
+    tolerarFechaBanco: 0,
+    fechaRecibo: 'cashea',
     soloBancoCruce: false,
     local: false,
     createdBy: null,
@@ -210,6 +228,8 @@ function parseArgs(argv) {
     if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--apply') opts.apply = true;
     else if (a === '--ajustar-al-saldo') opts.ajustarAlSaldo = true;
+    else if (a === '--tolerar-fecha-banco') opts.tolerarFechaBanco = Number(argv[++i] || 0);
+    else if (a === '--fecha-recibo') opts.fechaRecibo = String(argv[++i] || 'cashea').toLowerCase();
     else if (a === '--todas-sucursales') opts.todasSucursales = true;
     else if (a === '--solo-banco-cruce') opts.soloBancoCruce = true;
     else if (a === '--local') opts.local = true;
@@ -246,6 +266,8 @@ Opciones:
   --out,     -o <archivo>   Ruta del Excel de reporte/incidencias (.xlsx)
   --apply                   Crea los recibos en BORRADOR en Trinity (sin esto es solo simulación)
   --ajustar-al-saldo        Si el monto del Excel supera el saldo pendiente en Trinity, aplica el saldo pendiente
+  --tolerar-fecha-banco <N> Acepta que el banco liquide hasta N días después de Cashea (ej. 3 para Bancaribe fin de semana/feriados; default 0 = fecha exacta)
+  --fecha-recibo <cashea|banco> Fecha que lleva el recibo en borrador (default: cashea)
   --solo-banco-cruce        Solo prueba el cruce Cashea vs Banco sin conectarse a Trinity
   --local                   Conecta a la BD local (apps/api/.env) en vez de SSH al servidor
   --created-by <email>      Email del usuario creador de los recibos (default: ADMIN activo)
@@ -319,19 +341,38 @@ function parseBancoFile(filePath) {
     return hasFecha && hasRef && hasHaber;
   });
 
-  if (headerIdx === -1) {
-    throw new Error(`No se encontró la fila de encabezados (Fecha / Referencia / Haber) en el archivo de Banco: ${filePath}`);
+  let startIdx;
+  let idxFecha;
+  let idxRef;
+  let idxHaber;
+  let idxTipoOp = -1;
+  let idxDesc = -1;
+
+  if (headerIdx !== -1) {
+    const headers = rows[headerIdx].map(normText);
+    idxFecha = headers.findIndex((h) => h === 'fecha' || h.startsWith('fecha '));
+    idxRef = headers.findIndex((h) => h === 'referencia' || h.includes('referencia'));
+    idxHaber = headers.findIndex((h) => h === 'haber' || h === 'credito' || h === 'abono' || h === 'monto');
+    idxTipoOp = headers.findIndex((h) => h.includes('tipo operacion') || h.includes('operacion'));
+    idxDesc = headers.findIndex((h) => h.includes('descripcion') || h.includes('concepto'));
+    startIdx = headerIdx + 1;
+  } else {
+    // Formato sin encabezados (ej. Bancaribe: Col A Fecha, Col B Referencia, Col C Tipo Operación, Col D Monto Bs)
+    const firstDataIdx = rows.findIndex(
+      (r) => r && r.length >= 4 && parseDateYmd(r[0]) && /^\d{6,}$/.test(normRef(r[1])) && !isNaN(parseNum(r[3])),
+    );
+    if (firstDataIdx === -1) {
+      throw new Error(`No se encontró la fila de encabezados (Fecha / Referencia / Haber) ni formato Bancaribe en el archivo de Banco: ${filePath}`);
+    }
+    idxFecha = 0;
+    idxRef = 1;
+    idxTipoOp = 2;
+    idxHaber = 3;
+    startIdx = firstDataIdx;
   }
 
-  const headers = rows[headerIdx].map(normText);
-  const idxFecha = headers.findIndex((h) => h === 'fecha' || h.startsWith('fecha '));
-  const idxRef = headers.findIndex((h) => h === 'referencia' || h.includes('referencia'));
-  const idxHaber = headers.findIndex((h) => h === 'haber' || h === 'credito' || h === 'abono' || h === 'monto');
-  const idxTipoOp = headers.findIndex((h) => h.includes('tipo operacion') || h.includes('operacion'));
-  const idxDesc = headers.findIndex((h) => h.includes('descripcion') || h.includes('concepto'));
-
   const records = [];
-  for (let i = headerIdx + 1; i < rows.length; i++) {
+  for (let i = startIdx; i < rows.length; i++) {
     const r = rows[i];
     if (!r || r.every((c) => String(c ?? '').trim() === '')) continue;
     const fecha = parseDateYmd(r[idxFecha]);
@@ -344,6 +385,7 @@ function parseBancoFile(filePath) {
       fecha,
       ref,
       refNoZero: stripLeadingZeros(ref),
+      refBancaribe: stripBancaribePrefix(ref),
       haber: round2(haber),
       tipoOp: idxTipoOp >= 0 ? String(r[idxTipoOp] ?? '').trim() : '',
       descripcion: idxDesc >= 0 ? String(r[idxDesc] ?? '').trim() : '',
@@ -418,15 +460,20 @@ function parseCasheaFile(filePath, hasBanco) {
 
 // ── Paso 1: Cruce Cashea vs Banco ────────────────────────────────────────────
 
-function matchBankRows(casheaAll, targetRows, bankRecords) {
-  // Índice por referencia exacta y sin ceros iniciales
+function matchBankRows(casheaAll, targetRows, bankRecords, { tolerarFechaBanco = 0, fechaRecibo = 'cashea' } = {}) {
+  // Índice por referencia exacta, sin ceros iniciales y sin prefijo Bancaribe (94/310)
   const byExact = new Map();
   const byNoZero = new Map();
+  const byBancaribe = new Map();
   for (const b of bankRecords) {
     if (!byExact.has(b.ref)) byExact.set(b.ref, []);
     byExact.get(b.ref).push(b);
     if (!byNoZero.has(b.refNoZero)) byNoZero.set(b.refNoZero, []);
     byNoZero.get(b.refNoZero).push(b);
+    if (b.refBancaribe) {
+      if (!byBancaribe.has(b.refBancaribe)) byBancaribe.set(b.refBancaribe, []);
+      byBancaribe.get(b.refBancaribe).push(b);
+    }
   }
 
   // Marcar qué referencias del banco pertenecen a cualquier fila de Cashea (incluyendo otras sucursales)
@@ -434,13 +481,25 @@ function matchBankRows(casheaAll, targetRows, bankRecords) {
   const allCasheaRefsExact = new Set(casheaAll.map((c) => c.ref).filter(Boolean));
   const allCasheaRefsNoZero = new Set(casheaAll.map((c) => c.refNoZero).filter(Boolean));
   for (const b of bankRecords) {
-    if (allCasheaRefsExact.has(b.ref) || allCasheaRefsNoZero.has(b.refNoZero)) {
+    if (
+      allCasheaRefsExact.has(b.ref) ||
+      allCasheaRefsNoZero.has(b.refNoZero) ||
+      (b.refBancaribe && allCasheaRefsNoZero.has(b.refBancaribe))
+    ) {
       b.usedByAnyCashea = true;
     }
   }
 
+  const isDateOk = (casheaDate, bankDate) => {
+    if (casheaDate === bankDate) return true;
+    if (!tolerarFechaBanco || tolerarFechaBanco <= 0) return false;
+    const diff = diffDaysYmd(casheaDate, bankDate);
+    return Number.isFinite(diff) && diff >= 0 && diff <= tolerarFechaBanco;
+  };
+
   const validated = [];
   const incidencias = [];
+  let dateShiftedCount = 0;
 
   for (const c of targetRows) {
     if (!c.fecha || !c.orden || isNaN(c.usdRaw) || c.usdRaw <= 0 || !c.ref || isNaN(c.ves)) {
@@ -453,7 +512,12 @@ function matchBankRows(casheaAll, targetRows, bankRecords) {
       continue;
     }
 
-    const candidates = (byExact.get(c.ref) || byNoZero.get(c.refNoZero) || []).filter((b) => !b.usedByTarget);
+    const candidates = (
+      byExact.get(c.ref) ||
+      byNoZero.get(c.refNoZero) ||
+      byBancaribe.get(c.refNoZero) ||
+      []
+    ).filter((b) => !b.usedByTarget);
     if (candidates.length === 0) {
       incidencias.push({
         tipo: 'NO_ENCONTRADO_EN_BANCO',
@@ -464,8 +528,9 @@ function matchBankRows(casheaAll, targetRows, bankRecords) {
       continue;
     }
 
-    // Priorizar candidato que coincida en monto + fecha, luego monto, luego fecha, luego primero
+    // Priorizar candidato que coincida en monto + fecha exacta, luego monto + fecha tolerada, luego monto, luego fecha
     let best = candidates.find((b) => Math.abs(round2(c.ves - b.haber)) <= 0.01 && b.fecha === c.fecha);
+    if (!best) best = candidates.find((b) => Math.abs(round2(c.ves - b.haber)) <= 0.01 && isDateOk(c.fecha, b.fecha));
     if (!best) best = candidates.find((b) => Math.abs(round2(c.ves - b.haber)) <= 0.01);
     if (!best) best = candidates.find((b) => b.fecha === c.fecha);
     if (!best) best = candidates[0];
@@ -473,7 +538,7 @@ function matchBankRows(casheaAll, targetRows, bankRecords) {
 
     const diffVes = round2(c.ves - best.haber);
     const amountMismatch = Math.abs(diffVes) > 0.01;
-    const dateMismatch = c.fecha !== best.fecha;
+    const dateMismatch = !isDateOk(c.fecha, best.fecha);
 
     if (amountMismatch && dateMismatch) {
       incidencias.push({
@@ -505,11 +570,13 @@ function matchBankRows(casheaAll, targetRows, bankRecords) {
       continue;
     }
 
-    validated.push({ ...c, bancoFecha: best.fecha, bancoHaber: best.haber });
+    if (c.fecha !== best.fecha) dateShiftedCount++;
+    const effectiveFecha = fechaRecibo === 'banco' && best.fecha ? best.fecha : c.fecha;
+    validated.push({ ...c, fecha: effectiveFecha, casheaFecha: c.fecha, bancoFecha: best.fecha, bancoHaber: best.haber });
   }
 
   const soloEnBanco = bankRecords.filter((b) => !b.usedByAnyCashea);
-  return { validated, incidencias, soloEnBanco };
+  return { validated, incidencias, soloEnBanco, dateShiftedCount };
 }
 
 // ── Agrupación por (Fecha, Orden) — Regla #2 ─────────────────────────────────
@@ -1511,12 +1578,16 @@ function main() {
     bankTotalCount = bankRecords.length;
     console.log(`✔ Banco leído: ${bankRecords.length} movimientos (${path.basename(opts.banco)})`);
 
-    const matchRes = matchBankRows(casheaAll, targetCashea, bankRecords);
+    const matchRes = matchBankRows(casheaAll, targetCashea, bankRecords, {
+      tolerarFechaBanco: opts.tolerarFechaBanco,
+      fechaRecibo: opts.fechaRecibo,
+    });
     validatedRows = matchRes.validated;
     bankIncidencias = matchRes.incidencias;
     soloEnBanco = matchRes.soloEnBanco;
 
-    console.log(`  → Validados en banco (Ref + Bs + Fecha exactos): ${validatedRows.length}`);
+    const fechaLabel = opts.tolerarFechaBanco > 0 ? `Fecha tol. +${opts.tolerarFechaBanco}d` : 'Fecha exacta';
+    console.log(`  → Validados en banco (Ref + Bs exacto + ${fechaLabel}): ${validatedRows.length}${matchRes.dateShiftedCount ? ` (${matchRes.dateShiftedCount} liquidados en día hábil siguiente)` : ''}`);
     console.log(`  → Incidencias banco: ${bankIncidencias.length}`);
     console.log(`  → Movimientos solo en banco (no en Cashea): ${soloEnBanco.length}`);
   } else {

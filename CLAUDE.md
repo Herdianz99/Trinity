@@ -134,7 +134,7 @@ Proceso periódico donde el usuario pasa 1 o 2 archivos Excel/CSV y dice en qué
 
 - **Dos modos en el mismo script:**
   - **Modo 1 (2 Excels: Cashea + Banco):** `node scripts/conciliar-cashea.cjs --empresa <empresa> --cashea "<cashea>" --banco "<banco>" --out "reportes-cashea/incidencias-cashea-<empresa>-<rango>.xlsx"`
-    1. Cruza por `Referencia`, `Monto en Bs` (`Monto pagado en VES` vs `Haber`, tol. 0,01) y **Fecha exacta**.
+    1. Cruza por `Referencia`, `Monto en Bs` (`Monto pagado en VES` vs `Haber`, tol. 0,01) y **Fecha exacta** (soporta **BNC** y **Bancaribe** sin encabezados con prefijos `94`/`310` en columna B; para Bancaribe que liquida fines de semana/feriados el día hábil siguiente usar `--tolerar-fecha-banco 3`, conservando fecha de Cashea por defecto o `--fecha-recibo banco`).
     2. Cualquier diferencia en referencia, monto o fecha (`NO_ENCONTRADO_EN_BANCO`, `MONTO_DIFERENTE_BANCO`, `FECHA_DIFERENTE_BANCO`) **no** entra a recibo y va al Excel de incidencias para revisión del encargado.
   - **Modo 2 (1 Excel ya validado por el usuario):** omitir `--banco`; salta el cruce bancario y cruza directo contra Trinity por `Orden` (soporta formatos de pagos normales y **Recompras / Factoring** con columna `Total factoring`).
   - **Multi-empresa sin columna `Sucursal`:** pasar varias empresas separadas por coma (`--empresa total,totalturen`); el script enruta cada `Orden` automáticamente a la empresa donde existe sin generar falsos `NO_ENCONTRADO_EN_SISTEMA`.

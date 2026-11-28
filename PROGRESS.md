@@ -73,6 +73,9 @@
   - Sin empresa (`NO_ENCONTRADO_EN_SISTEMA`): 218 (217 pre-Trinity jun–ago 2026 + 1 de Trinity: `NE-26-00003644` con `ref="00003643 "` en vez de `226580663`). Reporte en `reportes-cashea/incidencias-cashea-total-totalturen-factoring-APLICADO-2026-06-05_a_2026-11-01.xlsx`.
 - **Corrida real Recompras y Factoring 04-09-2026 al 01-11-2026 en `chica` (`trebol_db`, Modo 2 con `--ajustar-al-saldo`, 2026-11-28):**
   - **51 recibos `DRAFT`** creados (`RCB-0244` al `RCB-0294`, 149 CxC, **\$4.505,99**, creador Diego Hernandez; incluye 2 ajustadas al saldo pendiente por diferencia de \$0,02 y \$0,04) + 1 incidencia (`YA_PAGADO_EN_SISTEMA`: `VTA-26-00000778`). Reporte en `reportes-cashea/incidencias-cashea-chica-factoring-APLICADO-2026-09-04_a_2026-11-01.xlsx`.
+- **Corrida real Cashea + Bancaribe 13-11-2026 al 25-11-2026 en `grande` (`trinity_db`, Modo 1 con `--tolerar-fecha-banco 3 --ajustar-al-saldo`, 2026-11-28):**
+  - Mejorado `scripts/conciliar-cashea.cjs` para bancos sin encabezados (**Bancaribe**: Col A Fecha, Col B Ref con prefijos `94`/`310`, Col C Tipo, Col D Bs), `--tolerar-fecha-banco <N>` y `--fecha-recibo <cashea|banco>`.
+  - **13 recibos `DRAFT`** creados (`RCB-1681` al `RCB-1693`, 634 CxC, **\$16.909,93**, creador Diego Hernandez; 670/670 validados en Bancaribe, 77 cuotas finales ajustadas al saldo por \$4,92 total) + 11 `YA_PAGADO_EN_SISTEMA` + 14 movimientos solo en Bancaribe. Reporte en `reportes-cashea/incidencias-cashea-grande-APLICADO-2026-11-13_a_2026-11-25.xlsx`.
 
 ## 🃏 Chatbot web (tarjetas) + Tótem (carrusel continuo hasta 12 productos y vista ampliada) + Banners de marcas y `/ofertas` (2026-11-26, Sesión 196) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (grande 2026-11-26 `dae187cb`; las otras 6 el 2026-11-28 `96640598`)
 - **Chat web — tarjetas interactivas (`apps/api/src/modules/chatbot/`):**
