@@ -68,6 +68,7 @@ import {
   ScanLine,
   Bell,
   BellRing,
+  Route,
 } from 'lucide-react';
 import CompanySwitcher from '@/components/company-switcher';
 import OnlineOrdersAlert from '@/components/online-orders-alert';
@@ -292,6 +293,17 @@ const menuSections: MenuSection[] = [
       { label: 'Incidencias', href: '/incidents', icon: <AlertTriangle size={18} /> },
       { label: 'Tipos de incidencia', href: '/incidents/types', icon: <Layers size={18} /> },
       { label: 'Departamentos', href: '/incidents/departments', icon: <Building2 size={18} />, adminOnly: true },
+    ],
+  },
+  {
+    key: 'camiones',
+    label: 'CAMIONES',
+    icon: <Truck size={20} />,
+    permission: 'camiones',
+    items: [
+      { label: 'Viajes', href: '/camiones', icon: <Route size={18} /> },
+      { label: 'Choferes', href: '/camiones/choferes', icon: <UserCheck size={18} /> },
+      { label: 'Camiones', href: '/camiones/camiones', icon: <Truck size={18} /> },
     ],
   },
   {

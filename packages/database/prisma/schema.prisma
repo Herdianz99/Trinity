@@ -425,6 +425,8 @@ model User {
   customersCreated        Customer[]             @relation("CustomerCreator")
   notificationsCreated    Notification[]         @relation("NotificationCreator")
   priceLogs               ProductPriceLog[]      @relation("ProductPriceLogUser")
+  truckTripsCreated       TruckTrip[]            @relation("TruckTripCreatedBy")
+  truckTripsClosed        TruckTrip[]            @relation("TruckTripClosedBy")
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
 }
@@ -3478,4 +3480,98 @@ model TotemAd {
   updatedAt   DateTime    @updatedAt
 
   @@index([sortOrder])
+}
+
+// ============================================
+// CONTROL DE CAMIONES / FLOTA (Sesion 199)
+// ============================================
+
+enum TruckTripReason {
+  VENTA_MAYOR
+  BUSQUEDA_MATERIALES
+  CASA_JALIL
+  DESPACHO_SAN_RAFAEL
+}
+
+enum TruckCargoType {
+  ESCOMBROS
+  CEMENTO
+  OTROS
+  VACIO
+}
+
+enum TruckTripStatus {
+  IN_ROUTE
+  COMPLETED
+  CANCELLED
+}
+
+enum TruckFuelType {
+  GASOLINA
+  GASOIL
+}
+
+model Driver {
+  id        String      @id @default(cuid())
+  name      String
+  document  String?
+  phone     String?
+  notes     String?
+  isActive  Boolean     @default(true)
+  trips     TruckTrip[]
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@index([isActive, name])
+}
+
+model Truck {
+  id        String         @id @default(cuid())
+  plate     String         @unique
+  name      String
+  brand     String?
+  model     String?
+  fuelType  TruckFuelType?
+  notes     String?
+  isActive  Boolean        @default(true)
+  trips     TruckTrip[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  @@index([isActive, plate])
+}
+
+model TruckTrip {
+  id                  String          @id @default(cuid())
+  number              String          @unique
+  // Fecha del reporte (date-only a medianoche UTC: YYYY-MM-DDT00:00:00.000Z)
+  reportDate          DateTime
+  driverId            String
+  driver              Driver          @relation(fields: [driverId], references: [id])
+  truckId             String
+  truck               Truck           @relation(fields: [truckId], references: [id])
+  destination         String
+  reason              TruckTripReason
+  cargoType           TruckCargoType
+  description         String?
+  fueledAtDeparture   Boolean         @default(false)
+  departureFuelLiters Float?
+  departureAt         DateTime
+  arrivalAt           DateTime?
+  fueledAtArrival     Boolean         @default(false)
+  arrivalFuelLiters   Float?
+  arrivalNotes        String?
+  status              TruckTripStatus @default(IN_ROUTE)
+  createdById         String?
+  createdBy           User?           @relation("TruckTripCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  closedById          String?
+  closedBy            User?           @relation("TruckTripClosedBy", fields: [closedById], references: [id], onDelete: SetNull)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@index([reportDate])
+  @@index([driverId, reportDate])
+  @@index([truckId, reportDate])
+  @@index([reason, reportDate])
+  @@index([status])
 }

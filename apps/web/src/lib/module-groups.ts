@@ -20,6 +20,7 @@ export const MODULE_GROUPS: { group: string; items: { key: string; label: string
       { key: 'expenses', label: 'Gastos' },
       { key: 'payroll', label: 'Nómina' },
       { key: 'incidents', label: 'Incidencias (por departamento)' },
+      { key: 'camiones', label: 'Control de camiones (viajes, choferes y camiones)' },
       { key: 'divisas', label: 'Compra de divisas (finanzas)' },
       { key: 'bancos', label: 'Bancos (libro banco + conciliación)' },
       { key: 'almacen', label: 'Almacén (5S + reporte de daños)' },

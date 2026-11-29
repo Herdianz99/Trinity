@@ -44,6 +44,20 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🚛 Módulo Control de Camiones: viajes, choferes, camiones, combustible y paga por motivo (2026-11-29, Sesión 199) — ⏳ SIN DESPLEGAR
+- **Diseño y plan:** `docs/superpowers/specs/2026-11-29-control-camiones-design.md` y `docs/superpowers/plans/2026-11-29-control-camiones.md`.
+- **BD (migración idempotente `20261129140000_fleet_truck_control`, espejada en `deploy/fix-schema.sql`):**
+  - Enums `TruckTripReason` (`VENTA_MAYOR`, `BUSQUEDA_MATERIALES`, `CASA_JALIL`, `DESPACHO_SAN_RAFAEL`), `TruckCargoType` (`ESCOMBROS`, `CEMENTO`, `OTROS`, `VACIO`), `TruckTripStatus` (`IN_ROUTE`, `COMPLETED`, `CANCELLED`) y `TruckFuelType` (`GASOLINA`, `GASOIL`).
+  - Modelos `Driver` (maestro independiente de choferes), `Truck` (maestro de camiones con placa única normalizada en mayúsculas) y `TruckTrip` (correlativo `VJE-0001`, `reportDate` date-only medianoche UTC, chofer, camión, destino, motivo, tipo de carga, descripción/observaciones, combustible salida Sí/No + litros, `departureAt`, `arrivalAt`, combustible llegada Sí/No + litros, `arrivalNotes`, estado, auditoría `createdById`/`closedById`).
+- **Backend (`apps/api/src/modules/fleet/`):**
+  - `fleet.rules.ts` + pruebas unitarias `fleet.rules.check.ts`: normalización de placa, validación de combustible salida/llegada, `arrivalAt >= departureAt`, derivación de estado (`IN_ROUTE` ↔ `COMPLETED`) y resumen `summarizeTrips` (excluye anulados, cuenta `byReason` y litros).
+  - `FleetService` + `FleetController` (`@RequireModule('camiones')`): CRUD choferes y camiones (`/fleet/drivers`, `/fleet/trucks`), viajes (`/fleet/trips`, `/:id`, `/:id/arrive`, `/:id/cancel`) con correlativo atómico vía `pg_advisory_xact_lock`, filtros por rango de `reportDate`, chofer, camión, **motivo de viaje**, tipo de carga, estado y buscador, + resumen agregado en vivo (`inRouteNow`, totales y `byReason`).
+  - Permiso `'camiones'` registrado en `VALID_MODULES`, `module-groups.ts` y `middleware.ts`.
+- **Frontend (`apps/web/src/app/(dashboard)/camiones/` + `sidebar.tsx`):**
+  - Nueva sección **CAMIONES** en el sidebar: **Viajes** (`/camiones`), **Choferes** (`/camiones/choferes`) y **Camiones** (`/camiones/camiones`).
+  - Pantalla `/camiones`: KPIs (En ruta ahora global, Viajes del período, Combustible surtido), **barra interactiva de conteo por motivo de viaje** (para calcular la paga del chofer), filtros rápidos de fecha (*Hoy/Semana/Mes/Todo*), modal de creación/edición en 2 pasos (o viaje completo de una vez), modal rápido **Registrar llegada**, vista de detalle y exportación a **Excel** con 2 hojas (`Viajes` con autofiltro + `Resumen por chofer` por motivo y litros, con carga dinámica de `xlsx`).
+- **Verificado en local:** `node apps/api/src/modules/fleet/fleet.rules.check.ts` (ALL PASSED), `prisma generate`, `tsc --noEmit` (API + Web), `nest build` y `next build` con 0 errores.
+
 ## ⏰ Chatbot: horario de asesores + permiso Tienda online + Excel Agotados ABC (2026-11-27/28, Sesión 198) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (2026-11-28, `96640598`)
 - **BD:** columna opcional `ChatbotConfig.advisorSchedule` (`Json?`, migración idempotente `20261127160000_chatbot_advisor_schedule` con `IF NOT EXISTS`, espejada en `deploy/fix-schema.sql`). Inerte si está en `null` o `enabled: false`.
 - **Backend (`apps/api/src/modules/chatbot/`):**

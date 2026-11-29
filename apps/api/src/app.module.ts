@@ -89,6 +89,7 @@ import { ClientOrdersModule } from './modules/client-orders/client-orders.module
 import { SearchSynonymsModule } from './modules/search-synonyms/search-synonyms.module';
 import { ChatbotModule } from './modules/chatbot/chatbot.module';
 import { TotemModule } from './modules/totem/totem.module';
+import { FleetModule } from './modules/fleet/fleet.module';
 
 @Module({
   imports: [
@@ -179,6 +180,7 @@ import { TotemModule } from './modules/totem/totem.module';
     SearchSynonymsModule,
     ChatbotModule,
     TotemModule,
+    FleetModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientPortalGuard },
