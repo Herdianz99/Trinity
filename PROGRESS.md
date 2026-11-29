@@ -44,7 +44,7 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
-## 🚛 Módulo Control de Camiones: viajes, choferes, camiones, combustible y paga por motivo (2026-11-29, Sesión 199) — ⏳ SIN DESPLEGAR
+## 🚛 Módulo Control de Camiones: viajes, choferes, camiones, combustible y paga por motivo (2026-11-29, Sesión 199) — ✅ DESPLEGADO EN `aceros` Y `acerosmayor` (2026-11-29, `b86b3d83`; falta en las otras 5)
 - **Diseño y plan:** `docs/superpowers/specs/2026-11-29-control-camiones-design.md` y `docs/superpowers/plans/2026-11-29-control-camiones.md`.
 - **BD (migración idempotente `20261129140000_fleet_truck_control`, espejada en `deploy/fix-schema.sql`):**
   - Enums `TruckTripReason` (`VENTA_MAYOR`, `BUSQUEDA_MATERIALES`, `CASA_JALIL`, `DESPACHO_SAN_RAFAEL`), `TruckCargoType` (`ESCOMBROS`, `CEMENTO`, `OTROS`, `VACIO`), `TruckTripStatus` (`IN_ROUTE`, `COMPLETED`, `CANCELLED`) y `TruckFuelType` (`GASOLINA`, `GASOIL`).
