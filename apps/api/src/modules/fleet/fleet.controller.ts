@@ -6,14 +6,17 @@ import {
   Body,
   Param,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import { Response } from 'express';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiBearerAuth } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { ModuleGuard } from '../../common/guards/module.guard';
 import { RequireModule } from '../../common/decorators/require-module.decorator';
 import { FleetService } from './fleet.service';
+import { FleetTripPdfService } from './fleet-trip-pdf.service';
 import {
   CreateDriverDto,
   UpdateDriverDto,
@@ -31,7 +34,10 @@ import {
 @RequireModule('camiones')
 @Controller('fleet')
 export class FleetController {
-  constructor(private readonly service: FleetService) {}
+  constructor(
+    private readonly service: FleetService,
+    private readonly tripPdf: FleetTripPdfService,
+  ) {}
 
   // ---- Choferes ----
   @Get('drivers')
@@ -75,6 +81,17 @@ export class FleetController {
   @Get('trips')
   findAllTrips(@Query() query: QueryTripsDto) {
     return this.service.findAllTrips(query);
+  }
+
+  @Get('trips/:id/pdf')
+  async getTripPdf(@Param('id') id: string, @Res() res: Response) {
+    const { buffer, number } = await this.tripPdf.generateTripPdf(id);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="viaje-${number}.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
   }
 
   @Get('trips/:id')

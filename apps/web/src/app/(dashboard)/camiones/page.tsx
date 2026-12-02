@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import {
   Truck,
   Plus,
@@ -9,6 +10,7 @@ import {
   Fuel,
   CheckCircle2,
   Eye,
+  Printer,
   Pencil,
   Ban,
   Loader2,
@@ -42,7 +44,6 @@ import {
 } from './fleet-constants';
 import TripFormModal from './trip-form-modal';
 import TripArrivalModal from './trip-arrival-modal';
-import TripDetailModal from './trip-detail-modal';
 
 const EMPTY_SUMMARY: FleetSummary = {
   inRouteNow: 0,
@@ -95,7 +96,6 @@ export default function FleetTripsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<TruckTripItem | null>(null);
   const [arrivingTrip, setArrivingTrip] = useState<TruckTripItem | null>(null);
-  const [detailTrip, setDetailTrip] = useState<TruckTripItem | null>(null);
 
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -647,9 +647,12 @@ export default function FleetTripsPage() {
                     }`}
                   >
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="font-mono font-semibold text-slate-100 text-xs">
+                      <Link
+                        href={`/camiones/${t.id}`}
+                        className="font-mono font-semibold text-amber-300 hover:text-amber-200 hover:underline text-xs"
+                      >
                         {t.number}
-                      </div>
+                      </Link>
                       <div className="text-xs text-slate-400">{formatReportDate(t.reportDate)}</div>
                     </td>
 
@@ -748,13 +751,23 @@ export default function FleetTripsPage() {
                           </button>
                         ) : null}
 
-                        <button
-                          type="button"
-                          onClick={() => setDetailTrip(t)}
+                        <Link
+                          href={`/camiones/${t.id}`}
                           className="p-1.5 rounded-lg text-slate-400 hover:text-slate-100 hover:bg-slate-800"
-                          title="Ver detalle"
+                          title="Ver detalle del viaje"
                         >
                           <Eye size={15} />
+                        </Link>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            window.open(`/api/proxy/fleet/trips/${encodeURIComponent(t.id)}/pdf`, '_blank')
+                          }
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-sky-300 hover:bg-slate-800"
+                          title="Imprimir hoja de ruta PDF (con sección para observaciones del chofer)"
+                        >
+                          <Printer size={15} />
                         </button>
 
                         {!cancelled ? (
@@ -838,8 +851,6 @@ export default function FleetTripsPage() {
           fetchTrips();
         }}
       />
-
-      <TripDetailModal trip={detailTrip} onClose={() => setDetailTrip(null)} />
     </div>
   );
 }

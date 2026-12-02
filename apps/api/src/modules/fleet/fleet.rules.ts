@@ -7,7 +7,12 @@ export type FleetTripReason =
   | 'CASA_JALIL'
   | 'DESPACHO_SAN_RAFAEL';
 
-export type FleetCargoType = 'ESCOMBROS' | 'CEMENTO' | 'OTROS' | 'VACIO';
+export type FleetCargoType =
+  | 'ESCOMBROS'
+  | 'CEMENTO'
+  | 'MATERIAL_HIERRO'
+  | 'OTROS'
+  | 'VACIO';
 export type FleetTripStatus = 'IN_ROUTE' | 'COMPLETED' | 'CANCELLED';
 export type FleetFuelType = 'GASOLINA' | 'GASOIL';
 

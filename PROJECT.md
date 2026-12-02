@@ -99,6 +99,11 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 200 (2026-12-02) — Control de Camiones: Material Hierro, detalle de viaje `/camiones/[id]` y PDF imprimible
+- **BD (migración `20261202153000_fleet_cargo_material_hierro` + `deploy/fix-schema.sql`):** nuevo valor `MATERIAL_HIERRO` (`"Material Hierro"`) en enum `TruckCargoType`.
+- **API (`modules/fleet/`):** nuevo `FleetTripPdfService` (`fleet-trip-pdf.service.ts`) y endpoint `GET /fleet/trips/:id/pdf` que genera la **Hoja de Ruta y Control de Viaje** (1 página carta vertical, hora Caracas) con bloque amplio rayado para observaciones a mano del chofer, campos de llegada imprimibles cuando está `IN_ROUTE` y 3 líneas de firma.
+- **Web (`/camiones` y `/camiones/[id]`):** nueva pantalla de detalle por viaje con `document.title` dinámico, botón **`Imprimir PDF`**, acciones rápidas (*Registrar llegada*, *Editar*, *Anular*) y caja de guardado directo para transcribir las observaciones de la hoja impresa al sistema; acceso rápido a PDF y enlace a detalle desde cada fila de `/camiones`.
+
 #### Sesión 199 (2026-11-29) — Módulo Control de Camiones (`fleet` / `/camiones`)
 - **BD (migración `20261129140000_fleet_truck_control` + `deploy/fix-schema.sql`):** modelos `Driver`, `Truck` (placa única normalizada) y `TruckTrip` (`VJE-0001`, `reportDate` date-only, motivo de viaje, tipo de carga, salida/llegada y combustible salida/llegada).
 - **API (`modules/fleet/`):** protegido con permiso `'camiones'` (`VALID_MODULES`, `module-groups.ts`, `middleware.ts`); CRUD choferes/camiones, viajes en 2 pasos (`IN_ROUTE` → `COMPLETED` vía `PATCH /fleet/trips/:id/arrive`, o viaje completo al crear, y anulación `CANCELLED`), filtro y resumen agregado por **motivo de viaje** (`byReason`) para cálculo de paga + pruebas unitarias `fleet.rules.check.ts`.

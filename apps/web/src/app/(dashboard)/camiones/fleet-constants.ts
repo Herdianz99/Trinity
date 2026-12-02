@@ -4,7 +4,7 @@ export type TruckTripReason =
   | 'CASA_JALIL'
   | 'DESPACHO_SAN_RAFAEL';
 
-export type TruckCargoType = 'ESCOMBROS' | 'CEMENTO' | 'OTROS' | 'VACIO';
+export type TruckCargoType = 'ESCOMBROS' | 'CEMENTO' | 'MATERIAL_HIERRO' | 'OTROS' | 'VACIO';
 export type TruckTripStatus = 'IN_ROUTE' | 'COMPLETED' | 'CANCELLED';
 export type TruckFuelType = 'GASOLINA' | 'GASOIL';
 
@@ -110,6 +110,7 @@ export const TRIP_REASONS: { value: TruckTripReason; label: string; shortLabel: 
 
 export const CARGO_TYPES: { value: TruckCargoType; label: string; badgeClass: string }[] = [
   { value: 'CEMENTO', label: 'Cemento', badgeClass: 'bg-slate-500/20 text-slate-200 border-slate-500/40' },
+  { value: 'MATERIAL_HIERRO', label: 'Material Hierro', badgeClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
   { value: 'ESCOMBROS', label: 'Escombros', badgeClass: 'bg-orange-500/15 text-orange-300 border-orange-500/30' },
   { value: 'OTROS', label: 'Otros', badgeClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' },
   { value: 'VACIO', label: 'Vacío', badgeClass: 'bg-slate-800 text-slate-400 border-slate-700' },
@@ -130,6 +131,7 @@ export const REASON_LABEL: Record<TruckTripReason, string> = {
 export const CARGO_LABEL: Record<TruckCargoType, string> = {
   ESCOMBROS: 'Escombros',
   CEMENTO: 'Cemento',
+  MATERIAL_HIERRO: 'Material Hierro',
   OTROS: 'Otros',
   VACIO: 'Vacío',
 };

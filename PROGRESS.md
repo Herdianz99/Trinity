@@ -44,6 +44,22 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🚛 Control de Camiones: Material Hierro + pantalla detalle de viaje + PDF imprimible con observaciones a mano (2026-12-02, Sesión 200) — ✅ EN REPO (pendiente deploy)
+- **BD (migración idempotente `20261202153000_fleet_cargo_material_hierro`, espejada en `deploy/fix-schema.sql`):**
+  - Agregado `MATERIAL_HIERRO` al enum `TruckCargoType` (`ALTER TYPE "TruckCargoType" ADD VALUE IF NOT EXISTS 'MATERIAL_HIERRO'`).
+- **Backend (`apps/api/src/modules/fleet/`):**
+  - `fleet.rules.ts`: añadido `'MATERIAL_HIERRO'` a `FleetCargoType`.
+  - Nuevo `FleetTripPdfService` (`fleet-trip-pdf.service.ts`) + endpoint `GET /fleet/trips/:id/pdf` en `FleetController`: genera **Hoja de Ruta y Control de Viaje** en PDF tamaño carta vertical (1 hoja), con encabezado corporativo + RIF, correlativo y estado, datos de chofer y camión (placa destacada), ruta/motivo/carga (`Material Hierro`), control de salida y llegada en hora Caracas (`America/Caracas`, con campos y casillas en blanco para llenar al regresar cuando el viaje está `IN_ROUTE`), amplia sección **"OBSERVACIONES DEL CHOFER — ESCRIBIR A MANO PARA CARGAR EN EL SISTEMA"** con líneas rayadas cómodas para escribir con bolígrafo (y mostrando las observaciones ya cargadas si existen) y bloque de 3 firmas al pie.
+- **Frontend (`apps/web/src/app/(dashboard)/camiones/`):**
+  - `fleet-constants.ts`: agregado `MATERIAL_HIERRO` (`"Material Hierro"`, badge índigo) en el select de tipo de carga, filtros y exportación Excel.
+  - Nueva pantalla dedicada de detalle `/camiones/[id]` (`apps/web/src/app/(dashboard)/camiones/[id]/page.tsx`, con `document.title` dinámico): muestra ruta/motivo/carga, tarjetas de salida → llegada con duración y combustible, chofer, camión, auditoría, botón **`Imprimir PDF`**, acciones directas (*Registrar llegada*, *Editar*, *Anular*) y tarjeta **"Observaciones del chofer (hoja de ruta)"** con guardado rápido directo (`PATCH /fleet/trips/:id`) para transcribir al sistema lo que anotó el chofer en la hoja impresa.
+  - `/camiones` (`page.tsx`): número de viaje y botón *Ver detalle* navegan a `/camiones/[id]`, y cada fila incluye acceso rápido **`Imprimir PDF`** (`<Printer />`); eliminado el modal obsoleto `trip-detail-modal.tsx`.
+- **Verificado en local:** `prisma generate`, `node apps/api/src/modules/fleet/fleet.rules.check.ts` (ALL PASSED), `tsc --noEmit` (API + Web), `nest build`, `next build` y revisión visual de 2 PDFs de prueba (`IN_ROUTE` y `COMPLETED`) con 0 errores.
+- **Intervenciones directas en producción hoy (2026-12-01/02, solo datos):**
+  - **Grande (`trinity_db`):** `FC-01050` (`receivedDate` `26/12/2026 → 26/11/2026`); revertido y eliminado `REP-0427` (`PLO35120` `0→1`, `PLO04007` `1→0`); generado reporte PDF `reportes/articulos-sin-foto-con-existencias-empresa-grande-2026-12-01.pdf` (1.800 artículos); `FC-01074` + su `Payable` cambiados de `JADEVER CORP, C.A` (`sg7`) a `(PROMAKER) HERRAMIENTAS SBDK, C.A.` (`sg18`).
+  - **Chica (`trebol_db`):** retención `20261100000568` (CxP `CXP/26-000079`) corregida a `20261000000568` y `createdAt` `2026-10-30` en `RetentionVoucher`, `RetentionVoucherLine` y `PurchaseBookEntry`.
+  - **Mayorista (`trebolmayor_db`):** copiados usuarios `gehyssiesv@gmail.com` y `yvana@gmail.com` (`RRHH`, hash bcrypt idéntico, `mustChangePassword = false`) desde empresa grande.
+
 ## 🚛 Módulo Control de Camiones: viajes, choferes, camiones, combustible y paga por motivo (2026-11-29, Sesión 199) — ✅ DESPLEGADO EN `aceros` Y `acerosmayor` (2026-11-29, `b86b3d83`; falta en las otras 5)
 - **Diseño y plan:** `docs/superpowers/specs/2026-11-29-control-camiones-design.md` y `docs/superpowers/plans/2026-11-29-control-camiones.md`.
 - **BD (migración idempotente `20261129140000_fleet_truck_control`, espejada en `deploy/fix-schema.sql`):**
