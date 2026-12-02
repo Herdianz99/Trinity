@@ -42,7 +42,6 @@ import {
   localWeekStartYmd,
   localYmd,
 } from './fleet-constants';
-import TripFormModal from './trip-form-modal';
 import TripArrivalModal from './trip-arrival-modal';
 
 const EMPTY_SUMMARY: FleetSummary = {
@@ -92,9 +91,7 @@ export default function FleetTripsPage() {
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
 
-  // Modales
-  const [formOpen, setFormOpen] = useState(false);
-  const [editingTrip, setEditingTrip] = useState<TruckTripItem | null>(null);
+  // Modal rápido de llegada
   const [arrivingTrip, setArrivingTrip] = useState<TruckTripItem | null>(null);
 
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -309,17 +306,13 @@ export default function FleetTripsPage() {
             Excel
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingTrip(null);
-              setFormOpen(true);
-            }}
+          <Link
+            href="/camiones/new"
             className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-semibold transition-colors shadow-lg shadow-amber-500/10"
           >
             <Plus size={16} />
             Nuevo viaje
-          </button>
+          </Link>
         </div>
       </div>
 
@@ -772,17 +765,13 @@ export default function FleetTripsPage() {
 
                         {!cancelled ? (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingTrip(t);
-                                setFormOpen(true);
-                              }}
+                            <Link
+                              href={`/camiones/${t.id}/edit`}
                               className="p-1.5 rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-800"
                               title="Editar viaje"
                             >
                               <Pencil size={15} />
-                            </button>
+                            </Link>
                             <button
                               type="button"
                               onClick={() => handleCancelTrip(t)}
@@ -830,19 +819,7 @@ export default function FleetTripsPage() {
         </div>
       ) : null}
 
-      {/* Modales */}
-      <TripFormModal
-        open={formOpen}
-        editing={editingTrip}
-        drivers={drivers}
-        trucks={trucks}
-        onClose={() => setFormOpen(false)}
-        onSaved={(msg) => {
-          setMessage({ type: 'success', text: msg });
-          fetchTrips();
-        }}
-      />
-
+      {/* Modal rápido de llegada */}
       <TripArrivalModal
         trip={arrivingTrip}
         onClose={() => setArrivingTrip(null)}

@@ -26,13 +26,11 @@ import {
 import {
   CARGO_LABEL,
   CARGO_TYPES,
-  DriverItem,
   FUEL_LABEL,
   REASON_LABEL,
   STATUS_LABEL,
   TRIP_REASONS,
   TruckCargoType,
-  TruckItem,
   TruckTripItem,
   TruckTripReason,
   formatDateTime,
@@ -40,7 +38,6 @@ import {
   formatLiters,
   formatReportDate,
 } from '../fleet-constants';
-import TripFormModal from '../trip-form-modal';
 import TripArrivalModal from '../trip-arrival-modal';
 
 const REASON_BADGE_MAP = Object.fromEntries(
@@ -56,8 +53,6 @@ export default function FleetTripDetailPage() {
   const id = typeof params?.id === 'string' ? params.id : '';
 
   const [trip, setTrip] = useState<TruckTripItem | null>(null);
-  const [drivers, setDrivers] = useState<DriverItem[]>([]);
-  const [trucks, setTrucks] = useState<TruckItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
@@ -65,8 +60,7 @@ export default function FleetTripDetailPage() {
   const [driverNotes, setDriverNotes] = useState('');
   const [savingNotes, setSavingNotes] = useState(false);
 
-  // Modales
-  const [editOpen, setEditOpen] = useState(false);
+  // Modal rápido de llegada
   const [arriveOpen, setArriveOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
@@ -89,11 +83,7 @@ export default function FleetTripDetailPage() {
     setLoading(true);
     setNotFound(false);
     try {
-      const [resTrip, resD, resT] = await Promise.all([
-        fetch(`/api/proxy/fleet/trips/${encodeURIComponent(id)}`),
-        fetch('/api/proxy/fleet/drivers'),
-        fetch('/api/proxy/fleet/trucks'),
-      ]);
+      const resTrip = await fetch(`/api/proxy/fleet/trips/${encodeURIComponent(id)}`);
 
       if (resTrip.status === 404) {
         setNotFound(true);
@@ -107,15 +97,6 @@ export default function FleetTripDetailPage() {
       const tripData: TruckTripItem = await resTrip.json();
       setTrip(tripData);
       setDriverNotes(tripData.arrivalNotes || '');
-
-      if (resD.ok) {
-        const d = await resD.json();
-        setDrivers(Array.isArray(d) ? d : []);
-      }
-      if (resT.ok) {
-        const t = await resT.json();
-        setTrucks(Array.isArray(t) ? t : []);
-      }
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message || 'Error al cargar el viaje' });
     } finally {
@@ -294,14 +275,13 @@ export default function FleetTripDetailPage() {
 
           {!cancelled ? (
             <>
-              <button
-                type="button"
-                onClick={() => setEditOpen(true)}
+              <Link
+                href={`/camiones/${trip.id}/edit`}
                 className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium transition-colors"
               >
                 <Pencil size={15} />
                 Editar
-              </button>
+              </Link>
               <button
                 type="button"
                 onClick={handleCancelTrip}
@@ -626,19 +606,7 @@ export default function FleetTripDetailPage() {
         </div>
       </div>
 
-      {/* Modales reutilizados para editar y cerrar llegada */}
-      <TripFormModal
-        open={editOpen}
-        editing={trip}
-        drivers={drivers}
-        trucks={trucks}
-        onClose={() => setEditOpen(false)}
-        onSaved={(msg) => {
-          setMessage({ type: 'success', text: msg });
-          loadData();
-        }}
-      />
-
+      {/* Modal rápido para cerrar llegada */}
       <TripArrivalModal
         trip={arriveOpen ? trip : null}
         onClose={() => setArriveOpen(false)}
