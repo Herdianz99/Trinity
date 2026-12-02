@@ -3515,3 +3515,10 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE "TruckTrip" ADD CONSTRAINT "TruckTrip_closedById_fkey" FOREIGN KEY ("closedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- ===== Toma de pedidos en el Totem Clover (20261202171000_totem_ordering) =====
+ALTER TABLE "TotemConfig" ADD COLUMN IF NOT EXISTS "allowOrdering" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "TotemConfig" ADD COLUMN IF NOT EXISTS "orderSellerId" TEXT;
+DO $$ BEGIN
+    ALTER TABLE "TotemConfig" ADD CONSTRAINT "TotemConfig_orderSellerId_fkey" FOREIGN KEY ("orderSellerId") REFERENCES "Seller"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

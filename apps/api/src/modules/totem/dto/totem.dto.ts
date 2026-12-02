@@ -1,5 +1,23 @@
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+  ValidateNested,
+} from 'class-validator';
 
 const YMD = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -7,6 +25,8 @@ export class UpdateTotemConfigDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(10) @Max(3600) idleSeconds?: number;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() showCallToAction?: boolean;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() introMediaId?: string | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() allowOrdering?: boolean;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() orderSellerId?: string | null;
 }
 
 export class CreateTotemAdDto {
@@ -64,4 +84,30 @@ export class TotemDiagnosticDto {
 export class TotemTtsDto {
   @ApiProperty() @IsString() @MaxLength(800) text!: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) voice?: string;
+}
+
+export class TotemOrderItemDto {
+  @ApiProperty() @IsString() productId!: string;
+  @ApiProperty() @Type(() => Number) @IsNumber() @Min(0.01) @Max(9999) quantity!: number;
+}
+
+export class CreateTotemOrderDto {
+  @ApiProperty({ enum: ['V', 'E', 'J', 'G', 'C', 'P'], default: 'V' })
+  @IsOptional()
+  @IsIn(['V', 'E', 'J', 'G', 'C', 'P'])
+  documentType?: 'V' | 'E' | 'J' | 'G' | 'C' | 'P';
+
+  @ApiProperty() @IsString() @MaxLength(30) rif!: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(160) customerName?: string;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) phone?: string;
+
+  @ApiProperty({ type: [TotemOrderItemDto] })
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Agrega al menos un producto al pedido' })
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => TotemOrderItemDto)
+  items!: TotemOrderItemDto[];
 }

@@ -34,6 +34,8 @@ export interface TotemSlide {
 export interface TotemPlaylist {
   idleSeconds: number;
   showCallToAction: boolean;
+  allowOrdering?: boolean;
+  exchangeRate?: number | null;
   intro: { url: string; thumbUrl: string | null } | null;
   items: TotemSlide[];
 }

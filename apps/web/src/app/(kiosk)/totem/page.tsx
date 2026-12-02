@@ -1,8 +1,9 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, UserRound } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, ShoppingBag, UserRound } from 'lucide-react';
 import CloverAvatar, { CloverState } from './clover-avatar';
 import ProductCarousel, { TotemCard } from './product-carousel';
+import TotemOrderSheet, { TotemCartItem, TotemOrderReceipt } from './order-sheet';
 import { useVoice } from './use-voice';
 import { textForSpeech } from '@/lib/kiosk-speech';
 import AttractLoop, { TotemPlaylist, buildSequence } from './attract-loop';
@@ -39,6 +40,11 @@ export default function TotemPage() {
   const [answer, setAnswer] = useState(GREETING);
   const [cards, setCards] = useState<TotemCard[]>([]);
   const productModalRef = useRef(false);
+  const [cart, setCart] = useState<TotemCartItem[]>([]);
+  const [orderOpen, setOrderOpen] = useState(false);
+  const orderModalRef = useRef(false);
+  orderModalRef.current = orderOpen;
+  const [addedNotice, setAddedNotice] = useState<string | null>(null);
   const [sellerCalled, setSellerCalled] = useState(false);
   const [sellerName, setSellerName] = useState<string | null>(null); // primer nombre del vendedor que tocó "Voy yo"
   const stateRef = useRef<CloverState>('idle');
@@ -52,11 +58,11 @@ export default function TotemPage() {
 
   useEffect(() => { document.title = 'Clover | Trinity ERP'; }, []);
 
-  // Sin uso por un minuto: el siguiente cliente empieza de cero.
+  // Sin uso por un minuto: el siguiente cliente empieza de cero (incluyendo carrito abandonado).
   const reset = useCallback(() => {
     stopSpeaking();
     convId.current = null;
-    setHeard(''); setAnswer(GREETING); setCards([]); setSellerCalled(false); setSellerName(null); go('idle');
+    setHeard(''); setAnswer(GREETING); setCards([]); setCart([]); setOrderOpen(false); setAddedNotice(null); setSellerCalled(false); setSellerName(null); go('idle');
   }, [stopSpeaking]);
   const touch = useCallback(() => {
     clearTimeout(idleTimer.current);
@@ -95,7 +101,7 @@ export default function TotemPage() {
   useEffect(() => {
     if (attract || !playlist || buildSequence(playlist).length === 0) return;
     const t = setInterval(() => {
-      if (stateRef.current !== 'idle' || voicePanelRef.current || productModalRef.current) {
+      if (stateRef.current !== 'idle' || voicePanelRef.current || productModalRef.current || orderModalRef.current) {
         lastActivity.current = Date.now();
         return;
       }
@@ -114,6 +120,92 @@ export default function TotemPage() {
     lastActivity.current = Date.now();
     if (open) touch();
   }, [touch]);
+
+  const allowOrdering = Boolean(playlist?.allowOrdering);
+  const exchangeRate = playlist?.exchangeRate ?? null;
+
+  useEffect(() => {
+    if (!addedNotice) return;
+    const t = setTimeout(() => setAddedNotice(null), 2800);
+    return () => clearTimeout(t);
+  }, [addedNotice]);
+
+  const cartQuantities = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const it of cart) map[it.productId] = it.quantity;
+    return map;
+  }, [cart]);
+
+  const cartSummary = useMemo(() => {
+    const units = cart.reduce((s, it) => s + it.quantity, 0);
+    const usd = cart.reduce((s, it) => s + it.priceUsd * it.quantity, 0);
+    const bs = cart.reduce((s, it) => {
+      const unitBs = it.priceBs ?? (exchangeRate ? it.priceUsd * exchangeRate : 0);
+      return s + unitBs * it.quantity;
+    }, 0);
+    return { units, usd, bs };
+  }, [cart, exchangeRate]);
+
+  const handleAddToCart = useCallback(
+    (card: TotemCard, quantity: number) => {
+      if (!card.productId || quantity <= 0) return;
+      const productId = card.productId;
+      const maxQty = Math.max(1, card.availableQty ?? 1);
+      setCart((prev) => {
+        const idx = prev.findIndex((x) => x.productId === productId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            quantity: Math.min(maxQty, next[idx].quantity + quantity),
+            availableQty: maxQty,
+          };
+          return next;
+        }
+        return [
+          ...prev,
+          {
+            productId,
+            code: card.code,
+            name: card.name,
+            priceUsd: card.priceUsd ?? 0,
+            priceBs: card.priceBs ?? null,
+            availableQty: maxQty,
+            imageUrl: card.imageUrl,
+            quantity: Math.min(maxQty, quantity),
+          },
+        ];
+      });
+      setAddedNotice(`Agregado al pedido: ${quantity} × ${card.name}`);
+      lastActivity.current = Date.now();
+      touch();
+    },
+    [touch],
+  );
+
+  const handleUpdateCartQty = useCallback((productId: string, quantity: number) => {
+    setCart((prev) =>
+      prev.map((it) => (it.productId === productId ? { ...it, quantity: Math.max(1, Math.min(it.availableQty, quantity)) } : it)),
+    );
+    lastActivity.current = Date.now();
+    touch();
+  }, [touch]);
+
+  const handleRemoveCartItem = useCallback((productId: string) => {
+    setCart((prev) => prev.filter((it) => it.productId !== productId));
+    lastActivity.current = Date.now();
+    touch();
+  }, [touch]);
+
+  const handleOrderCreated = useCallback((receipt: TotemOrderReceipt) => {
+    setCart([]);
+    const firstName = receipt.customerName.trim().split(/\s+/)[0] || '';
+    sayRef.current(
+      firstName
+        ? `¡Listo, ${firstName}! Tu pedido ya está en caja. Pasa por caja e indica tu nombre y apellido.`
+        : '¡Listo! Tu pedido ya está en caja. Pasa por caja e indica tu nombre y apellido.',
+    );
+  }, []);
 
   const exitAttract = () => {
     unlockSpeech(); // es un toque: deja lista la voz de Clover
@@ -327,11 +419,53 @@ export default function TotemPage() {
 
       <ProductCarousel
         cards={cards}
+        allowOrdering={allowOrdering}
+        exchangeRate={exchangeRate}
+        cartQuantities={cartQuantities}
+        onAddToCart={handleAddToCart}
         onInteract={handleCarouselInteract}
         onModalChange={handleProductModalChange}
       />
 
+      {addedNotice ? (
+        <div className="mt-3 rounded-full bg-emerald-500/20 px-5 py-2 text-[clamp(0.95rem,2vw,1.35rem)] font-bold text-emerald-200 ring-1 ring-emerald-400/40 animate-[card-in_.2s_ease-out_both]">
+          ✓ {addedNotice}
+        </div>
+      ) : null}
+
       <div className="mt-auto flex w-full flex-col items-center gap-4 pt-5">
+        {allowOrdering && cart.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => {
+              unlockSpeech();
+              lastActivity.current = Date.now();
+              touch();
+              setOrderOpen(true);
+            }}
+            className="flex w-full items-center justify-between gap-4 rounded-3xl border-2 border-emerald-300/60 bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-4 text-left text-white shadow-[0_18px_40px_-14px_rgba(16,185,129,0.65)] transition active:scale-[0.98]"
+          >
+            <div className="flex items-center gap-3.5">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white/20">
+                <ShoppingBag className="h-7 w-7" />
+              </span>
+              <div>
+                <p className="text-[clamp(1.1rem,2.4vw,1.65rem)] font-extrabold leading-tight">
+                  Ver mi pedido ({cartSummary.units} {cartSummary.units === 1 ? 'artículo' : 'artículos'})
+                </p>
+                <p className="text-[clamp(0.9rem,1.8vw,1.25rem)] font-semibold text-emerald-100 tabular-nums">
+                  ${cartSummary.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BCV
+                  {cartSummary.bs > 0
+                    ? ` · Bs. ${cartSummary.bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 rounded-2xl bg-white px-4 py-2.5 text-[clamp(1rem,2vw,1.35rem)] font-extrabold text-emerald-800 shadow">
+              Enviar a caja →
+            </span>
+          </button>
+        ) : null}
         {/* Boton principal con borde de cinta de seguridad (amarillo/negro), como el chaleco de Clover */}
         <div className="w-full rounded-full p-[6px]" style={{ background: 'repeating-linear-gradient(-45deg,#facc15 0 14px,#111827 14px 28px)' }}>
           <button
@@ -361,6 +495,22 @@ export default function TotemPage() {
           <UserRound className="h-6 w-6" /> Llamar a un vendedor
         </button>
       </div>
+
+      <TotemOrderSheet
+        open={orderOpen}
+        items={cart}
+        exchangeRate={exchangeRate}
+        onUpdateQty={handleUpdateCartQty}
+        onRemoveItem={handleRemoveCartItem}
+        onClose={() => {
+          setOrderOpen(false);
+          lastActivity.current = Date.now();
+          touch();
+        }}
+        onOrderCreated={handleOrderCreated}
+        onFinishAndReset={reset}
+        onInteract={handleCarouselInteract}
+      />
 
       <style>{`@keyframes card-in { from { opacity: 0; transform: translateY(14px) scale(.97) } to { opacity: 1; transform: none } }`}</style>
     </main>

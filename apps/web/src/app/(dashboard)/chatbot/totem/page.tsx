@@ -2,12 +2,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Tv, Loader2, Plus, ArrowUp, ArrowDown, Pause, Play, Pencil, Trash2, Film, Image as ImageIcon, Package,
-  Upload, Save, AlertTriangle, HardDrive, ImageOff, X,
+  Upload, Save, AlertTriangle, HardDrive, ImageOff, X, ShoppingBag,
 } from 'lucide-react';
 import AdEditor, { TotemAdRow } from './ad-editor';
 import { TotemMedia, fmtBytes, uploadTotemFile } from './totem-upload';
 
-interface Config { idleSeconds: number; showCallToAction: boolean; introMediaId: string | null; introMedia: TotemMedia | null }
+interface SellerOpt { id: string; code: string; name: string }
+interface Config {
+  idleSeconds: number;
+  showCallToAction: boolean;
+  introMediaId: string | null;
+  introMedia: TotemMedia | null;
+  allowOrdering: boolean;
+  orderSellerId: string | null;
+  orderSeller?: SellerOpt | null;
+}
 interface MediaRow extends TotemMedia {
   isIntro: boolean;
   usage: 'INTRO' | 'UNUSED' | 'EXPIRED' | 'IN_USE';
@@ -49,6 +58,7 @@ export default function TotemConfigPage() {
   const [tab, setTab] = useState<'ads' | 'files' | 'settings'>('ads');
   const [ads, setAds] = useState<TotemAdRow[] | null>(null);
   const [cfg, setCfg] = useState<Config | null>(null);
+  const [sellers, setSellers] = useState<SellerOpt[]>([]);
   const [media, setMedia] = useState<MediaList | null>(null);
   const [editing, setEditing] = useState<TotemAdRow | 'new' | null>(null);
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -60,8 +70,13 @@ export default function TotemConfigPage() {
   useEffect(() => { document.title = 'Tótem Clover | Trinity ERP'; }, []);
 
   const loadAll = useCallback(async () => {
-    const [a, c, m] = await Promise.all([api<TotemAdRow[]>('ads'), api<Config>('config'), api<MediaList>('media')]);
-    setAds(a); setCfg(c); setMedia(m);
+    const [a, c, m, s] = await Promise.all([
+      api<TotemAdRow[]>('ads'),
+      api<Config>('config'),
+      api<MediaList>('media'),
+      api<SellerOpt[]>('sellers').catch(() => [] as SellerOpt[]),
+    ]);
+    setAds(a); setCfg(c); setMedia(m); setSellers(s);
   }, []);
   useEffect(() => { loadAll().catch((e) => setMsg({ type: 'error', text: e.message })); }, [loadAll]);
 
@@ -153,7 +168,12 @@ export default function TotemConfigPage() {
           <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-2.5"><Tv className="text-emerald-400" size={22} /></div>
           <div>
             <h1 className="text-2xl font-bold text-white">Tótem Clover</h1>
-            <p className="text-sm text-slate-400">Lo que pasa la pantalla cuando nadie la usa · {onScreen} anuncio(s) en pantalla</p>
+            <p className="text-sm text-slate-400">
+              Lo que pasa la pantalla cuando nadie la usa · {onScreen} anuncio(s) en pantalla ·{' '}
+              <span className={cfg.allowOrdering ? 'font-semibold text-emerald-400' : 'text-slate-400'}>
+                {cfg.allowOrdering ? 'Toma de pedidos ACTIVA' : 'Solo cotización y asesor'}
+              </span>
+            </p>
           </div>
         </div>
         {tab === 'ads' && (
@@ -286,6 +306,86 @@ export default function TotemConfigPage() {
 
       {tab === 'settings' && (
         <div className="space-y-5">
+          <section className="card p-5 border-emerald-500/20">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 p-2">
+                  <ShoppingBag className="text-emerald-400" size={18} />
+                </div>
+                <div>
+                  <h2 className="text-sm font-semibold uppercase tracking-wider text-white">
+                    Toma de pedidos (Pre-facturas a caja)
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Permite que el cliente arme su pedido en el tótem y lo envíe directo a Facturas en espera (caja).
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                  cfg.allowOrdering
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-slate-800 text-slate-400'
+                }`}
+              >
+                {cfg.allowOrdering ? 'Activado' : 'Desactivado'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-slate-700/80 bg-slate-900/60 p-3.5">
+                <input
+                  type="checkbox"
+                  checked={cfg.allowOrdering}
+                  onChange={(e) => setCfg({ ...cfg, allowOrdering: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 accent-emerald-500"
+                />
+                <span className="text-sm text-slate-200 leading-snug">
+                  <b className="text-white">Permitir tomar pedidos desde el tótem</b>
+                  <span className="mt-1 block text-xs text-slate-400">
+                    Al desactivarlo, Clover vuelve a funcionar solo para cotizar y llamar a un vendedor.
+                  </span>
+                </span>
+              </label>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Vendedor asignado a pedidos del tótem (opcional)
+                </label>
+                <select
+                  value={cfg.orderSellerId || ''}
+                  onChange={(e) => setCfg({ ...cfg, orderSellerId: e.target.value || null })}
+                  className="input-field !py-2 text-sm"
+                >
+                  <option value="">Sin vendedor asignado</option>
+                  {sellers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.code})
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  La serie (fiscal o nota) y descuentos en divisas se siguen eligiendo en caja al cobrar.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end">
+              <button
+                onClick={() =>
+                  saveConfig({
+                    allowOrdering: cfg.allowOrdering,
+                    orderSellerId: cfg.orderSellerId || null,
+                  })
+                }
+                disabled={busy}
+                className="btn-primary flex items-center gap-2 text-sm"
+              >
+                <Save size={16} /> Guardar pedidos del tótem
+              </button>
+            </div>
+          </section>
+
           <section className="card p-5">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-slate-300">Modo espera</h2>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

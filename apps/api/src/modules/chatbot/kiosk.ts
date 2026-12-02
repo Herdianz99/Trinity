@@ -22,6 +22,9 @@ MODO TÓTEM DE VOZ (esta conversación es en la tienda, no por WhatsApp; estas r
 - Si quiere comprar, apartar o pagar, dile que un vendedor lo atiende y escala con escalar_a_asesor.
 - No llames a enviar_foto: la pantalla ya muestra la foto de lo que cotizas.`;
 
+const KIOSK_ORDERING_BUY_RULE =
+  '- Si quiere comprar o llevar un producto que ya mostraste, dile amablemente que toque el producto en pantalla para agregarlo a su pedido y luego lo envíe directo a caja (NO llames a escalar_a_asesor para eso). Solo escala con escalar_a_asesor si pide hablar con un vendedor, pregunta por ubicación física, solicita crédito/descuento especial o algo que no puedes cotizar.';
+
 // Reglas del prompt base pensadas para WhatsApp que chocan con la voz: se reemplaza la LINEA completa que
 // empieza con el prefijo. (Agregar reglas al final no basta: en la prueba el bot siguio listando 7 productos.)
 const KIOSK_LINE_OVERRIDES: [prefix: string, replacement: string][] = [
@@ -39,9 +42,16 @@ const KIOSK_LINE_OVERRIDES: [prefix: string, replacement: string][] = [
 ];
 
 // Prompt del totem: el de WhatsApp con las lineas de arriba cambiadas + reglas de voz al final.
-export function adaptPromptForKiosk(base: string): string {
+// Cuando allowOrdering=true, invita a tocar la pantalla para armar su pedido y enviarlo a caja.
+export function adaptPromptForKiosk(base: string, allowOrdering = false): string {
   const lines = base.split('\n').map((line) => KIOSK_LINE_OVERRIDES.find(([p]) => line.startsWith(p))?.[1] ?? line);
-  return lines.join('\n') + KIOSK_VOICE_RULES;
+  const rules = allowOrdering
+    ? KIOSK_VOICE_RULES.replace(
+        '- Si quiere comprar, apartar o pagar, dile que un vendedor lo atiende y escala con escalar_a_asesor.',
+        KIOSK_ORDERING_BUY_RULE,
+      )
+    : KIOSK_VOICE_RULES;
+  return lines.join('\n') + rules;
 }
 
 // Precio en el texto: "12.50$" o "$12.50" (el bot usa los dos). Se compara solo el numero.

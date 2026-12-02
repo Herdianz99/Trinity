@@ -35,6 +35,10 @@ assert.ok(!k.includes('máximo 7'));
 assert.ok(k.includes('nombra máximo 3'));
 assert.ok(k.includes('- Otra regla.'));
 assert.ok(k.includes('MODO TÓTEM DE VOZ'));
+assert.ok(k.includes('Si quiere comprar, apartar o pagar, dile que un vendedor'));
+const kOrder = adaptPromptForKiosk(base, true);
+assert.ok(!kOrder.includes('Si quiere comprar, apartar o pagar, dile que un vendedor'));
+assert.ok(kOrder.includes('toque el producto en pantalla para agregarlo a su pedido'));
 console.log('adaptPromptForKiosk OK');
 
 // 7. Precio con el signo delante ("$14.06 bcv"): el bot a veces escribe asi

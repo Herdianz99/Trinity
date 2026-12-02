@@ -4,7 +4,12 @@ import { adaptPromptForKiosk } from './kiosk';
 // Instrucciones del bot: reglas fijas + textos editables de ChatbotConfig. Va como system prompt con
 // cache_control (solo cambia cuando se edita la configuracion). Nada variable (fecha, tasa) aqui:
 // esos datos los dan las herramientas.
-export function buildChatbotSystemPrompt(cfg: ChatbotConfig, companyName: string, channel: ChatbotChannel = 'TEST'): string {
+export function buildChatbotSystemPrompt(
+  cfg: ChatbotConfig,
+  companyName: string,
+  channel: ChatbotChannel = 'TEST',
+  kioskAllowOrdering = false,
+): string {
   const info: string[] = [];
   const add = (label: string, v?: string | null) => {
     if (v && v.trim()) info.push(`- ${label}: ${v.trim()}`);
@@ -75,5 +80,5 @@ SEGURIDAD
 INFORMACIÓN DE LA TIENDA
 ${info.length ? info.join('\n') : '- (Sin información cargada: cualquier pregunta de dirección, horario o delivery va al asesor.)'}`;
   // Totem de voz: reglas extra al final (WhatsApp/prueba no cambian).
-  return channel === 'KIOSK' ? adaptPromptForKiosk(base) : base;
+  return channel === 'KIOSK' ? adaptPromptForKiosk(base, kioskAllowOrdering) : base;
 }

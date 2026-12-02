@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma, TotemAd, TotemMedia } from '@prisma/client';
+import { Prisma, TotemAd, TotemMedia, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { caracasDateKey } from '../../common/timezone';
 import { InvoicesService } from '../invoices/invoices.service';
+import { CustomersService } from '../customers/customers.service';
 import { ChatbotService } from '../chatbot/chatbot.service';
 import { TotemCallsService } from '../chatbot/totem-calls.service';
 import { TotemMediaService } from './totem-media.service';
-import { CreateTotemAdDto, UpdateTotemAdDto, UpdateTotemConfigDto } from './dto/totem.dto';
+import { CreateTotemAdDto, CreateTotemOrderDto, UpdateTotemAdDto, UpdateTotemConfigDto } from './dto/totem.dto';
 
 type AdWithRels = TotemAd & {
   media: TotemMedia | null;
@@ -32,6 +33,7 @@ export class TotemService {
   constructor(
     private prisma: PrismaService,
     private invoices: InvoicesService,
+    private customers: CustomersService,
     private chatbot: ChatbotService,
     private totemCalls: TotemCallsService,
     private media: TotemMediaService,
@@ -68,13 +70,35 @@ export class TotemService {
 
   private async getConfig() {
     return this.prisma.totemConfig.upsert({
-      where: { id: 'default' }, update: {}, create: { id: 'default' }, include: { introMedia: true },
+      where: { id: 'default' },
+      update: {},
+      create: { id: 'default' },
+      include: {
+        introMedia: true,
+        orderSeller: { select: { id: true, code: true, name: true, isActive: true } },
+      },
     });
   }
 
   async configView() {
     const c = await this.getConfig();
-    return { idleSeconds: c.idleSeconds, showCallToAction: c.showCallToAction, introMediaId: c.introMediaId, introMedia: c.introMedia };
+    return {
+      idleSeconds: c.idleSeconds,
+      showCallToAction: c.showCallToAction,
+      introMediaId: c.introMediaId,
+      introMedia: c.introMedia,
+      allowOrdering: c.allowOrdering,
+      orderSellerId: c.orderSellerId,
+      orderSeller: c.orderSeller,
+    };
+  }
+
+  async listActiveSellers() {
+    return this.prisma.seller.findMany({
+      where: { isActive: true },
+      select: { id: true, code: true, name: true },
+      orderBy: { name: 'asc' },
+    });
   }
 
   async updateConfig(dto: UpdateTotemConfigDto) {
@@ -83,12 +107,18 @@ export class TotemService {
       const m = await this.prisma.totemMedia.findUnique({ where: { id: dto.introMediaId } });
       if (!m || m.kind !== 'VIDEO') throw new BadRequestException('La presentación debe ser un video subido al tótem.');
     }
+    if (dto.orderSellerId) {
+      const s = await this.prisma.seller.findUnique({ where: { id: dto.orderSellerId }, select: { id: true, isActive: true } });
+      if (!s || !s.isActive) throw new BadRequestException('El vendedor seleccionado no existe o está inactivo.');
+    }
     await this.prisma.totemConfig.update({
       where: { id: 'default' },
       data: {
         ...(dto.idleSeconds !== undefined ? { idleSeconds: dto.idleSeconds } : {}),
         ...(dto.showCallToAction !== undefined ? { showCallToAction: dto.showCallToAction } : {}),
         ...(dto.introMediaId !== undefined ? { introMediaId: dto.introMediaId } : {}),
+        ...(dto.allowOrdering !== undefined ? { allowOrdering: dto.allowOrdering } : {}),
+        ...(dto.orderSellerId !== undefined ? { orderSellerId: dto.orderSellerId } : {}),
       },
     });
     // La presentacion anterior queda sin uso: se borra para no acumular espacio.
@@ -336,6 +366,167 @@ export class TotemService {
     const intro = cfg.introMedia?.status === 'READY'
       ? { url: cfg.introMedia.url, thumbUrl: cfg.introMedia.thumbUrl, width: cfg.introMedia.width, height: cfg.introMedia.height }
       : null;
-    return { idleSeconds: cfg.idleSeconds, showCallToAction: cfg.showCallToAction, intro, items };
+    const todayRate = await this.prisma.exchangeRate.findUnique({
+      where: { date: today },
+      select: { rate: true },
+    });
+    return {
+      idleSeconds: cfg.idleSeconds,
+      showCallToAction: cfg.showCallToAction,
+      allowOrdering: cfg.allowOrdering,
+      exchangeRate: todayRate?.rate ?? null,
+      intro,
+      items,
+    };
+  }
+
+  // ---------- Toma de pedidos en el totem (Pre-facturas PENDING a caja) ----------
+
+  private normalizeDocAndRif(rawDocType?: string, rawRif?: string) {
+    const allowed = new Set(['V', 'E', 'J', 'G', 'C', 'P']);
+    const docType = (rawDocType || 'V').trim().toUpperCase();
+    const documentType = (allowed.has(docType) ? docType : 'V') as 'V' | 'E' | 'J' | 'G' | 'C' | 'P';
+    let cleanRif = String(rawRif ?? '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    // Si el usuario escribio "V-12345678" teniendo V seleccionado, quitar la letra repetida.
+    if (cleanRif.length > 5 && cleanRif.startsWith(documentType) && /^\d+$/.test(cleanRif.slice(1))) {
+      cleanRif = cleanRif.slice(1);
+    }
+    if (cleanRif.length < 4) {
+      throw new BadRequestException('Ingresa una cédula o RIF válido (mínimo 4 dígitos).');
+    }
+    return { documentType, cleanRif };
+  }
+
+  private async findCustomerByDoc(documentType: string, cleanRif: string) {
+    const rows = await this.prisma.$queryRaw<{ id: string; name: string; documentType: string; rif: string | null }[]>`
+      SELECT id, name, "documentType", rif
+      FROM "Customer"
+      WHERE "isActive" = true
+        AND "documentType" = ${documentType}
+        AND REGEXP_REPLACE(UPPER(COALESCE(rif, '')), '[^A-Z0-9]', '', 'g') = ${cleanRif}
+      ORDER BY "createdAt" ASC
+      LIMIT 1
+    `;
+    return rows[0] ?? null;
+  }
+
+  /**
+   * Busca si existe un cliente por tipo de documento y cedula/RIF.
+   * Privacidad en pantalla publica: devuelve SOLO id y nombre (sin telefono, direccion ni deuda).
+   */
+  async lookupCustomer(rawDocType?: string, rawRif?: string) {
+    const cfg = await this.getConfig();
+    if (!cfg.allowOrdering) {
+      throw new ForbiddenException('La toma de pedidos en el tótem está desactivada.');
+    }
+    const { documentType, cleanRif } = this.normalizeDocAndRif(rawDocType, rawRif);
+    const match = await this.findCustomerByDoc(documentType, cleanRif);
+    if (!match) {
+      return { found: false as const, documentType, rif: cleanRif };
+    }
+    return {
+      found: true as const,
+      id: match.id,
+      name: match.name,
+      documentType: match.documentType,
+      rif: cleanRif,
+    };
+  }
+
+  /**
+   * Crea una pre-factura en estado PENDING (sin serie ni correlativo) para que caja la cobre.
+   * Si la cedula/RIF no existe en clientes, registra al cliente automaticamente (mayusculas sin acentos).
+   */
+  async createOrder(dto: CreateTotemOrderDto, user: { id: string; role: UserRole }) {
+    const cfg = await this.getConfig();
+    if (!cfg.allowOrdering) {
+      throw new ForbiddenException('La toma de pedidos en el tótem está desactivada.');
+    }
+    const { documentType, cleanRif } = this.normalizeDocAndRif(dto.documentType, dto.rif);
+
+    // Consolidar cantidades si viene el mismo producto repetido
+    const qtyByProduct = new Map<string, number>();
+    for (const it of dto.items) {
+      const q = Math.round(Number(it.quantity) * 100) / 100;
+      if (!Number.isFinite(q) || q <= 0) {
+        throw new BadRequestException('Todas las cantidades deben ser mayores a 0.');
+      }
+      qtyByProduct.set(it.productId, Math.round(((qtyByProduct.get(it.productId) ?? 0) + q) * 100) / 100);
+    }
+
+    const productIds = Array.from(qtyByProduct.keys());
+    const [products, free] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: productIds } },
+        select: { id: true, name: true, isActive: true, saleBlocked: true, isService: true, priceDetal: true },
+      }),
+      this.freeStock(productIds),
+    ]);
+    const prodMap = new Map(products.map((p) => [p.id, p]));
+
+    for (const [productId, qty] of qtyByProduct) {
+      const p = prodMap.get(productId);
+      if (!p || !p.isActive || p.saleBlocked || p.priceDetal <= 0) {
+        throw new BadRequestException(`El producto "${p?.name ?? productId}" ya no está disponible para la venta.`);
+      }
+      if (!p.isService) {
+        const available = Math.max(0, Math.floor(free[productId] ?? 0));
+        if (qty > available) {
+          throw new BadRequestException(
+            available === 0
+              ? `"${p.name}" se agotó. Quítalo del pedido para continuar.`
+              : `Solo quedan ${available} unidad(es) disponibles de "${p.name}".`,
+          );
+        }
+      }
+    }
+
+    // Identificar o registrar cliente
+    let customer = await this.findCustomerByDoc(documentType, cleanRif);
+    if (!customer) {
+      const rawName = (dto.customerName ?? '').trim();
+      if (rawName.length < 2) {
+        throw new BadRequestException('Ingresa tu nombre y apellido para registrarte.');
+      }
+      const created = await this.customers.create(
+        {
+          documentType,
+          rif: cleanRif,
+          name: rawName,
+          phone: dto.phone?.trim() || undefined,
+        },
+        user.id,
+      );
+      customer = {
+        id: created.id,
+        name: created.name,
+        documentType: created.documentType,
+        rif: created.rif,
+      };
+    }
+
+    // Crear pre-factura PENDING (sin serie ni numero; caja asigna serie fiscal/nota y aplica divisas)
+    const invoice = await this.invoices.create(
+      {
+        customerId: customer.id,
+        sellerId: cfg.orderSellerId || undefined,
+        notes: 'Pedido desde Tótem Clover',
+        items: Array.from(qtyByProduct.entries()).map(([productId, quantity]) => ({
+          productId,
+          quantity,
+        })),
+      },
+      user,
+    );
+
+    return {
+      invoiceId: invoice.id,
+      customerId: customer.id,
+      customerName: customer.name,
+      totalUsd: invoice.totalUsd,
+      totalBs: invoice.totalBs,
+      exchangeRate: invoice.exchangeRate,
+      itemCount: invoice.items.length,
+    };
   }
 }

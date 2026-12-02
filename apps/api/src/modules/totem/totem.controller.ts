@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, Logger, Param, Patch, Post, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Logger, Param, Patch, Post, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequireModule } from '../../common/decorators/require-module.decorator';
 import { TotemAllowed } from '../../common/decorators/totem-allowed.decorator';
@@ -10,7 +11,7 @@ import { TotemService } from './totem.service';
 import { TotemMediaService } from './totem-media.service';
 import { TotemTtsService } from './totem-tts.service';
 import {
-  CreateTotemAdDto, DeleteTotemMediaDto, ReorderTotemAdsDto, StartTotemUploadDto, TotemDiagnosticDto, TotemSendMessageDto,
+  CreateTotemAdDto, CreateTotemOrderDto, DeleteTotemMediaDto, ReorderTotemAdsDto, StartTotemUploadDto, TotemDiagnosticDto, TotemSendMessageDto,
   TotemTtsDto, TotemUploadChunkDto, UpdateTotemAdDto, UpdateTotemConfigDto,
 } from './dto/totem.dto';
 
@@ -27,6 +28,16 @@ export class TotemController {
   @Get('playlist')
   playlist() {
     return this.service.playlist();
+  }
+
+  @Get('customer')
+  lookupCustomer(@Query('documentType') documentType?: string, @Query('rif') rif?: string) {
+    return this.service.lookupCustomer(documentType, rif);
+  }
+
+  @Post('order')
+  createOrder(@Body() dto: CreateTotemOrderDto, @CurrentUser() user: { id: string; role: UserRole }) {
+    return this.service.createOrder(dto, user);
   }
 
   @Post('conversations')
@@ -98,6 +109,11 @@ export class TotemAdminController {
   @Patch('config')
   updateConfig(@Body() dto: UpdateTotemConfigDto) {
     return this.service.updateConfig(dto);
+  }
+
+  @Get('sellers')
+  sellers() {
+    return this.service.listActiveSellers();
   }
 
   @Get('ads')

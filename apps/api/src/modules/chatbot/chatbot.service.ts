@@ -6,7 +6,7 @@ import { ChatbotChannel, ChatbotConfig, ChatbotConversationStatus, Prisma } from
 import { PrismaService } from '../../prisma/prisma.service';
 import { SpacesService } from '../product-images/spaces.service';
 import { parseDataUri } from '../product-images/image-processing';
-import { caracasDayStart, caracasToday } from '../../common/timezone';
+import { caracasDateKey, caracasDayStart, caracasToday } from '../../common/timezone';
 import { ChatbotToolsService, ProductImageOut } from './chatbot-tools.service';
 import { ChatbotCrossSellService } from './chatbot-cross-sell.service';
 import { buildChatbotSystemPrompt } from './chatbot-prompt';
@@ -180,16 +180,63 @@ export class ChatbotService {
   private async kioskCards(toolLog: ToolCallLog[], text: string) {
     const picked = pickKioskProducts(toolLog as KioskToolCall[], text);
     if (!picked.length) return [];
-    const imageMap = await this.tools.productImageUrls(
-      picked.filter((p) => p.tiene_foto).map((p) => p.codigo),
-    );
-    return picked.map((p) => ({
-      code: p.codigo,
-      name: p.nombre,
-      price: p.precio_bcv,
-      available: p.disponible,
-      imageUrl: p.tiene_foto ? imageMap.get(p.codigo) ?? null : null,
-    }));
+    const codes = picked.map((p) => p.codigo);
+    const today = caracasDateKey();
+    const [imageMap, dbProducts, todayRate] = await Promise.all([
+      this.tools.productImageUrls(picked.filter((p) => p.tiene_foto).map((p) => p.codigo)),
+      this.prisma.product.findMany({
+        where: { code: { in: codes } },
+        select: {
+          id: true,
+          code: true,
+          priceDetal: true,
+          isActive: true,
+          saleBlocked: true,
+          isService: true,
+          stock: {
+            where: { warehouse: { countsForSale: true } },
+            select: { quantity: true },
+          },
+        },
+      }),
+      this.prisma.exchangeRate.findUnique({ where: { date: today }, select: { rate: true } }),
+    ]);
+
+    const productIds = dbProducts.map((p) => p.id);
+    const reservedRows = productIds.length
+      ? await this.prisma.invoiceItem.groupBy({
+          by: ['productId'],
+          where: { productId: { in: productIds }, invoice: { status: 'PENDING' } },
+          _sum: { quantity: true },
+        })
+      : [];
+    const reservedMap = new Map(reservedRows.map((r) => [r.productId, Number(r._sum.quantity || 0)]));
+    const byCode = new Map(dbProducts.map((p) => [p.code, p]));
+    const rate = todayRate?.rate ?? null;
+
+    return picked.map((p) => {
+      const db = byCode.get(p.codigo);
+      const rawStock = db ? db.stock.reduce((s, r) => s + Number(r.quantity || 0), 0) : 0;
+      const freeQty = db
+        ? db.isService
+          ? 999
+          : Math.max(0, Math.floor(rawStock - (reservedMap.get(db.id) ?? 0)))
+        : 0;
+      const priceUsd = db?.priceDetal ?? 0;
+      const priceBs = rate && priceUsd > 0 ? Math.round(priceUsd * rate * 100) / 100 : null;
+      const canSell = !!db && db.isActive && !db.saleBlocked && priceUsd > 0 && (db.isService || freeQty > 0);
+      return {
+        productId: db?.id ?? null,
+        code: p.codigo,
+        name: p.nombre,
+        price: p.precio_bcv,
+        priceUsd,
+        priceBs,
+        available: p.disponible && canSell,
+        availableQty: canSell ? freeQty : 0,
+        imageUrl: p.tiene_foto ? imageMap.get(p.codigo) ?? null : null,
+      };
+    });
   }
 
   async listConversations(status?: string) {
@@ -438,9 +485,18 @@ export class ChatbotService {
       return this.saveBotMessage(conversationId, this.nonAiEscalationText(cfg, conv.channel, 'long_list'), { escalated: true });
     }
 
-    const company = await this.prisma.companyConfig.findFirst({ select: { companyName: true } });
+    const [company, totemCfg] = await Promise.all([
+      this.prisma.companyConfig.findFirst({ select: { companyName: true } }),
+      conv.channel === 'KIOSK'
+        ? this.prisma.totemConfig.findUnique({ where: { id: 'default' }, select: { allowOrdering: true } })
+        : Promise.resolve(null),
+    ]);
     const system: Anthropic.TextBlockParam[] = [
-      { type: 'text', text: buildChatbotSystemPrompt(cfg, company?.companyName ?? '', conv.channel), cache_control: { type: 'ephemeral' } },
+      {
+        type: 'text',
+        text: buildChatbotSystemPrompt(cfg, company?.companyName ?? '', conv.channel, Boolean(totemCfg?.allowOrdering)),
+        cache_control: { type: 'ephemeral' },
+      },
     ];
     const messages = await this.history(conversationId);
     const newTurns: Anthropic.MessageParam[] = [];

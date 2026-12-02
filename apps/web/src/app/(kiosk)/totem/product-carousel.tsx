@@ -1,17 +1,25 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, ImageOff, X, ZoomIn } from 'lucide-react';
+import { ChevronRight, ImageOff, Minus, Plus, ShoppingBag, X, ZoomIn } from 'lucide-react';
 
 export interface TotemCard {
+  productId?: string | null;
   code: string;
   name: string;
   price: string;
+  priceUsd?: number;
+  priceBs?: number | null;
   available: boolean;
+  availableQty?: number;
   imageUrl: string | null;
 }
 
 interface ProductCarouselProps {
   cards: TotemCard[];
+  allowOrdering?: boolean;
+  exchangeRate?: number | null;
+  cartQuantities?: Record<string, number>;
+  onAddToCart?: (card: TotemCard, quantity: number) => void;
   onInteract?: () => void;
   onModalChange?: (open: boolean) => void;
 }
@@ -23,18 +31,41 @@ const END_HOLD_MS = 2_200;            // pausa al llegar a la ultima tarjeta ant
 const RETURN_HOLD_MS = 2_000;         // pausa tras volver al inicio antes de iniciar el siguiente ciclo
 
 // Precio para la tarjeta: "12.50$ bcv" -> "$12.50"
-function formatCardPrice(raw: string): string {
+function formatCardPrice(raw: string, priceUsd?: number): string {
+  if (typeof priceUsd === 'number' && priceUsd > 0) {
+    return `$${priceUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
   const m = raw.match(/(\d+(?:[.,]\d+)?)\s*\$/);
   return m ? `$${m[1]}` : raw;
 }
 
-export default function ProductCarousel({ cards, onInteract, onModalChange }: ProductCarouselProps) {
+function formatBsPrice(card: TotemCard, exchangeRate?: number | null): string | null {
+  const bs =
+    typeof card.priceBs === 'number' && card.priceBs > 0
+      ? card.priceBs
+      : typeof card.priceUsd === 'number' && card.priceUsd > 0 && exchangeRate
+        ? Math.round(card.priceUsd * exchangeRate * 100) / 100
+        : null;
+  if (bs === null) return null;
+  return `Bs. ${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+export default function ProductCarousel({
+  cards,
+  allowOrdering = false,
+  exchangeRate = null,
+  cartQuantities,
+  onAddToCart,
+  onInteract,
+  onModalChange,
+}: ProductCarouselProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const progressRef = useRef<HTMLDivElement | null>(null);
   const leftFadeRef = useRef<HTMLDivElement | null>(null);
   const rightFadeRef = useRef<HTMLDivElement | null>(null);
 
   const [selected, setSelected] = useState<TotemCard | null>(null);
+  const [qty, setQty] = useState(1);
   const [scrollable, setScrollable] = useState(false);
 
   // Refs transitorios para animacion a 60 fps sin re-renders de React en cada cuadro.
@@ -204,6 +235,7 @@ export default function ProductCarousel({ cards, onInteract, onModalChange }: Pr
   const handleCardClick = (card: TotemCard) => {
     if (dragStartRef.current.moved) return;
     onInteract?.();
+    setQty(1);
     setSelected(card);
   };
 
@@ -293,6 +325,12 @@ export default function ProductCarousel({ cards, onInteract, onModalChange }: Pr
                     <ImageOff className="h-11 w-11 text-slate-300" />
                   </div>
                 )}
+                {allowOrdering && c.productId && (cartQuantities?.[c.productId] ?? 0) > 0 ? (
+                  <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2.5 py-0.5 text-xs font-extrabold text-white shadow">
+                    <ShoppingBag className="h-3 w-3" />
+                    {cartQuantities?.[c.productId]}
+                  </span>
+                ) : null}
                 <span
                   aria-hidden="true"
                   className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-slate-900/55 text-white shadow-sm backdrop-blur-sm"
@@ -304,13 +342,20 @@ export default function ProductCarousel({ cards, onInteract, onModalChange }: Pr
                 <p className="line-clamp-2 text-[clamp(14px,1.8vw,22px)] font-bold leading-tight text-slate-900">
                   {c.name}
                 </p>
-                <p
-                  className={`mt-1.5 text-[clamp(1.3rem,2.8vw,2.3rem)] font-extrabold leading-none ${
-                    c.available ? 'text-emerald-700' : 'text-rose-600'
-                  }`}
-                >
-                  {c.available ? formatCardPrice(c.price) : 'Agotado'}
-                </p>
+                <div className="mt-1.5">
+                  <p
+                    className={`text-[clamp(1.3rem,2.8vw,2.3rem)] font-extrabold leading-none ${
+                      c.available ? 'text-emerald-700' : 'text-rose-600'
+                    }`}
+                  >
+                    {c.available ? formatCardPrice(c.price, c.priceUsd) : 'Agotado'}
+                  </p>
+                  {c.available && formatBsPrice(c, exchangeRate) ? (
+                    <p className="mt-0.5 text-[clamp(0.75rem,1.4vw,1rem)] font-bold text-slate-500">
+                      {formatBsPrice(c, exchangeRate)}
+                    </p>
+                  ) : null}
+                </div>
               </div>
             </button>
           ))}
@@ -401,31 +446,138 @@ export default function ProductCarousel({ cards, onInteract, onModalChange }: Pr
                 {selected.name}
               </h2>
 
-              <div className="mt-4 flex items-baseline gap-3">
+              <div className="mt-4 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <p
                   className={`text-[clamp(2.4rem,5.5vw,4.2rem)] font-extrabold leading-none ${
                     selected.available ? 'text-emerald-700' : 'text-rose-600'
                   }`}
                 >
-                  {selected.available ? formatCardPrice(selected.price) : 'Agotado'}
+                  {selected.available ? formatCardPrice(selected.price, selected.priceUsd) : 'Agotado'}
                 </p>
                 {selected.available ? (
                   <span className="rounded-xl bg-emerald-50 px-3 py-1 text-[clamp(1rem,2.1vw,1.5rem)] font-bold text-emerald-700 ring-1 ring-emerald-200">
                     Tasa BCV
                   </span>
                 ) : null}
+                {selected.available && formatBsPrice(selected, exchangeRate) ? (
+                  <p className="w-full text-[clamp(1.25rem,2.8vw,2rem)] font-bold text-slate-600">
+                    {formatBsPrice(selected, exchangeRate)}
+                  </p>
+                ) : null}
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onInteract?.();
-                  setSelected(null);
-                }}
-                className="mt-6 w-full rounded-2xl bg-slate-900 py-4 text-[clamp(1.25rem,2.6vw,1.9rem)] font-extrabold text-white shadow-md transition active:scale-[0.98]"
-              >
-                Cerrar
-              </button>
+              {allowOrdering && selected.available && selected.productId && onAddToCart ? (
+                (() => {
+                  const alreadyInCart = cartQuantities?.[selected.productId] ?? 0;
+                  const maxTotal = Math.max(1, selected.availableQty ?? 1);
+                  const remaining = Math.max(0, maxTotal - alreadyInCart);
+                  const unitUsd = selected.priceUsd ?? 0;
+                  const unitBs =
+                    selected.priceBs ?? (exchangeRate && unitUsd > 0 ? Math.round(unitUsd * exchangeRate * 100) / 100 : null);
+                  return (
+                    <div className="mt-5 space-y-3 border-t border-slate-200 pt-4">
+                      {remaining > 0 ? (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              <span className="text-[clamp(1rem,2vw,1.35rem)] font-bold text-slate-700">
+                                Cantidad:
+                              </span>
+                              <div className="flex items-center gap-2 rounded-2xl bg-slate-100 p-1.5 ring-1 ring-slate-300">
+                                <button
+                                  type="button"
+                                  disabled={qty <= 1}
+                                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                                  className="flex h-12 w-12 items-center justify-center rounded-xl bg-white text-slate-900 shadow-sm active:scale-95 disabled:opacity-35"
+                                  aria-label="Restar cantidad"
+                                >
+                                  <Minus className="h-6 w-6" />
+                                </button>
+                                <span className="min-w-[3rem] text-center text-2xl font-extrabold tabular-nums">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={qty >= remaining}
+                                  onClick={() => setQty((q) => Math.min(remaining, q + 1))}
+                                  className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm active:scale-95 disabled:opacity-35"
+                                  aria-label="Sumar cantidad"
+                                >
+                                  <Plus className="h-6 w-6" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="text-right">
+                              {unitUsd > 0 ? (
+                                <p className="text-lg font-extrabold text-slate-900 tabular-nums">
+                                  Subtotal: ${(unitUsd * qty).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </p>
+                              ) : null}
+                              {unitBs !== null ? (
+                                <p className="text-sm font-bold text-slate-500 tabular-nums">
+                                  Bs. {(unitBs * qty).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </p>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          <div className="flex gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onInteract?.();
+                                setSelected(null);
+                              }}
+                              className="flex-1 rounded-2xl border-2 border-slate-300 bg-white py-4 text-[clamp(1.1rem,2.3vw,1.5rem)] font-extrabold text-slate-800 active:scale-[0.98]"
+                            >
+                              Cerrar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onInteract?.();
+                                onAddToCart(selected, qty);
+                                setSelected(null);
+                              }}
+                              className="flex-[2] flex items-center justify-center gap-2.5 rounded-2xl bg-emerald-600 py-4 text-[clamp(1.2rem,2.5vw,1.7rem)] font-extrabold text-white shadow-lg active:scale-[0.98]"
+                            >
+                              <ShoppingBag className="h-6 w-6" />
+                              Agregar al pedido
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="space-y-3">
+                          <p className="rounded-xl bg-amber-50 px-4 py-2.5 text-center text-base font-bold text-amber-800 ring-1 ring-amber-200">
+                            Ya agregaste el máximo disponible ({maxTotal}) a tu pedido.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onInteract?.();
+                              setSelected(null);
+                            }}
+                            className="w-full rounded-2xl bg-slate-900 py-4 text-[clamp(1.25rem,2.6vw,1.9rem)] font-extrabold text-white shadow-md transition active:scale-[0.98]"
+                          >
+                            Cerrar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onInteract?.();
+                    setSelected(null);
+                  }}
+                  className="mt-6 w-full rounded-2xl bg-slate-900 py-4 text-[clamp(1.25rem,2.6vw,1.9rem)] font-extrabold text-white shadow-md transition active:scale-[0.98]"
+                >
+                  Cerrar
+                </button>
+              )}
             </div>
           </div>
         </div>

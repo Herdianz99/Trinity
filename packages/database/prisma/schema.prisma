@@ -501,8 +501,9 @@ model Seller {
   invoices       Invoice[]
   quotations     Quotation[]
   receipts       Receipt[]
-  customers      Customer[]  @relation("CustomerAssignedSeller")
-  createdAt      DateTime    @default(now())
+  customers         Customer[]    @relation("CustomerAssignedSeller")
+  totemOrderConfigs TotemConfig[] @relation("TotemOrderSeller")
+  createdAt         DateTime      @default(now())
   updatedAt      DateTime    @updatedAt
 }
 
@@ -3430,13 +3431,16 @@ enum TotemAdType {
   PRODUCT
 }
 
-// Fila unica: ajustes del modo espera del totem.
+// Fila unica: ajustes del modo espera y toma de pedidos del totem.
 model TotemConfig {
   id               String      @id @default("default")
   idleSeconds      Int         @default(45)
   showCallToAction Boolean     @default(true)
   introMediaId     String?
   introMedia       TotemMedia? @relation("TotemIntro", fields: [introMediaId], references: [id], onDelete: SetNull)
+  allowOrdering    Boolean     @default(false)
+  orderSellerId    String?
+  orderSeller      Seller?     @relation("TotemOrderSeller", fields: [orderSellerId], references: [id], onDelete: SetNull)
   updatedAt        DateTime    @updatedAt
 }
 
