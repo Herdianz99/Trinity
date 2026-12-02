@@ -103,6 +103,7 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 - **BD (migración `20261202153000_fleet_cargo_material_hierro` + `deploy/fix-schema.sql`):** nuevo valor `MATERIAL_HIERRO` (`"Material Hierro"`) en enum `TruckCargoType`.
 - **API (`modules/fleet/`):** nuevo `FleetTripPdfService` (`fleet-trip-pdf.service.ts`) y endpoint `GET /fleet/trips/:id/pdf` que genera la **Hoja de Ruta y Control de Viaje** (1 página carta vertical, hora Caracas) con bloque amplio rayado para observaciones a mano del chofer, campos de llegada imprimibles cuando está `IN_ROUTE` y 3 líneas de firma.
 - **Web (`/camiones`, `/camiones/new`, `/camiones/[id]`, `/camiones/[id]/edit`):** pantallas dedicadas para crear, ver detalle y editar viajes (formulario compartido `trip-form.tsx`, `document.title` dinámico), botón **`Imprimir PDF`**, acciones rápidas (*Registrar llegada*, *Editar*, *Anular*) y caja de guardado directo para transcribir las observaciones de la hoja impresa al sistema; acceso rápido a PDF y enlaces desde cada fila de `/camiones`.
+- **Compras (`/purchases/new` y `/purchases/[id]/edit`):** alerta visual ámbar no bloqueante cuando **Fecha recepción** es posterior a hoy (`todayStr()` local).
 
 #### Sesión 199 (2026-11-29) — Módulo Control de Camiones (`fleet` / `/camiones`)
 - **BD (migración `20261129140000_fleet_truck_control` + `deploy/fix-schema.sql`):** modelos `Driver`, `Truck` (placa única normalizada) y `TruckTrip` (`VJE-0001`, `reportDate` date-only, motivo de viaje, tipo de carga, salida/llegada y combustible salida/llegada).

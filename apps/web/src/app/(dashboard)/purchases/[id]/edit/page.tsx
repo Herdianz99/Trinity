@@ -1083,15 +1083,31 @@ export default function EditPurchaseBillPage() {
               />
             </div>
             <div>
-              <label className="block text-[10px] font-medium text-slate-400 mb-0.5">
+              <label
+                className={`block text-[10px] font-medium mb-0.5 ${
+                  receivedDate && receivedDate > todayStr() ? 'text-amber-400' : 'text-slate-400'
+                }`}
+              >
                 Fecha recepcion
               </label>
               <input
                 type="date"
                 value={receivedDate}
                 onChange={(e) => setReceivedDate(e.target.value)}
-                className="input-field !py-1 text-sm"
+                className={`input-field !py-1 text-sm ${
+                  receivedDate && receivedDate > todayStr()
+                    ? '!border-amber-500/80 !bg-amber-500/10 ring-1 ring-amber-500/30 !text-amber-100'
+                    : ''
+                }`}
               />
+              {receivedDate && receivedDate > todayStr() ? (
+                <p className="mt-1 flex items-start gap-1 text-[11px] leading-tight text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-md px-2 py-1">
+                  <AlertTriangle size={12} className="shrink-0 mt-0.5 text-amber-400" />
+                  <span>
+                    Fecha posterior a hoy ({todayStr().split('-').reverse().join('/')}). Verifica que sea correcta.
+                  </span>
+                </p>
+              ) : null}
             </div>
             <div>
               <label className="block text-[10px] font-medium text-slate-400 mb-0.5">
