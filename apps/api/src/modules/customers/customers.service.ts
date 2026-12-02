@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { caracasDateKey, caracasDayStart, caracasDayEnd } from '../../common/timezone';
+import { normalizeCustomerName } from '../../common/normalize-text';
 import { RolePermissionsService } from '../role-permissions/role-permissions.service';
 
 const SENIAT_BASE = 'http://contribuyente.seniat.gob.ve/BuscaRif';
@@ -93,9 +94,13 @@ export class CustomersService {
     }
 
     if (filters.search) {
+      const normalizedSearch = normalizeCustomerName(filters.search);
       where.OR = [
         { code: { contains: filters.search, mode: 'insensitive' } },
         { name: { contains: filters.search, mode: 'insensitive' } },
+        ...(normalizedSearch && normalizedSearch !== filters.search.trim().toUpperCase()
+          ? [{ name: { contains: normalizedSearch, mode: 'insensitive' } }]
+          : []),
         { rif: { contains: filters.search, mode: 'insensitive' } },
         { phone: { contains: filters.search, mode: 'insensitive' } },
         { email: { contains: filters.search, mode: 'insensitive' } },
@@ -243,7 +248,14 @@ export class CustomersService {
     const location = this.locationData({ latitude, longitude, locationAccuracyM });
     const code = await this.generateCustomerCode();
     return this.prisma.customer.create({
-      data: { ...rest, ...location, code, createdById: userId, creditReviewedAt: creditLimit > 0 ? new Date() : null },
+      data: {
+        ...rest,
+        name: normalizeCustomerName(rest.name),
+        ...location,
+        code,
+        createdById: userId,
+        creditReviewedAt: creditLimit > 0 ? new Date() : null,
+      },
     });
   }
 
@@ -309,7 +321,12 @@ export class CustomersService {
 
     return this.prisma.customer.update({
       where: { id },
-      data: { ...rest, ...location, ...(creditChanged ? { creditReviewedAt: new Date() } : {}) },
+      data: {
+        ...rest,
+        ...(rest.name !== undefined ? { name: normalizeCustomerName(rest.name) } : {}),
+        ...location,
+        ...(creditChanged ? { creditReviewedAt: new Date() } : {}),
+      },
     });
   }
 

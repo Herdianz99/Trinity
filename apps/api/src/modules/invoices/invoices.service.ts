@@ -16,6 +16,7 @@ import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { UpdatePaymentMethodsDto } from './dto/update-payment-methods.dto';
 import { UserRole } from '@prisma/client';
 import { caracasDateKey, caracasDayStart, caracasDayEnd } from '../../common/timezone';
+import { normalizeCustomerName } from '../../common/normalize-text';
 import { buildPrintAreaGroups } from '../print-jobs/print-area-grouping';
 
 export const LOCK_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
@@ -654,7 +655,7 @@ export class InvoicesService {
 
     const created = await this.prisma.customer.create({
       data: {
-        name: order.customerName,
+        name: normalizeCustomerName(order.customerName),
         documentType,
         rif,
         phone: order.phone || null,

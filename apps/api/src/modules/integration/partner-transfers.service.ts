@@ -7,6 +7,7 @@ import { caracasDateKey } from '../../common/timezone';
 import { resolveBregaPct, effectiveCost, computeSellingPrices, round2 } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { priceAudit } from '../../common/price-audit';
+import { normalizeCustomerName } from '../../common/normalize-text';
 
 const IVA_MULTIPLIERS: Record<IvaType, number> = {
   EXEMPT: 1,
@@ -102,7 +103,7 @@ export class PartnerTransfersService {
     if (!customer) {
       customer =
         (await tx.customer.findFirst({ where: { name: opts.partnerName } })) ??
-        (await tx.customer.create({ data: { name: opts.partnerName, isGroupCompany: true } }));
+        (await tx.customer.create({ data: { name: normalizeCustomerName(opts.partnerName), isGroupCompany: true } }));
     }
     await tx.receivable.create({
       data: {

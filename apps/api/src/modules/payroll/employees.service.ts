@@ -4,6 +4,7 @@ import { CreateEmployeeDto } from './dto/create-employee.dto';
 import { UpdateEmployeeDto } from './dto/update-employee.dto';
 import { SetEmployeeStatusDto, QueryEmployeesDto } from './dto/set-employee-status.dto';
 import { EMPLOYEE_STATUS_KEYS, statusInPayroll } from './employee-status';
+import { normalizeCustomerName } from '../../common/normalize-text';
 
 const EMPLOYEE_INCLUDE = {
   customer: { select: { id: true, name: true, documentType: true, rif: true, phone: true } },
@@ -108,7 +109,7 @@ export class EmployeesService {
         if (!customerId) {
           const created = await tx.customer.create({
             data: {
-              name: nc.name,
+              name: normalizeCustomerName(nc.name),
               documentType: docType,
               rif: nc.rif || null,
               phone: nc.phone || null,
