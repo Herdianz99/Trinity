@@ -2159,7 +2159,7 @@ export default function POSPage() {
           {/* Product results grid */}
           <div className={`flex-1 overflow-y-auto ${cart.length > 0 ? 'pb-64' : ''}`}>
             {searchResults.length > 0 ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-2">
                 {searchResults.map(product => {
                   const prodStock = sellableStock(product);
                   const reserved = reservedStock[product.id] || 0;
@@ -2169,39 +2169,41 @@ export default function POSPage() {
                     <button
                       key={product.id}
                       onClick={() => (blockNoStock && !product.saleBlocked) ? setNegKeyProduct(product) : addToCart(product)}
-                      className={`text-left p-3 rounded-xl border transition-all active:scale-95 ${product.saleBlocked ? 'border-red-500/40 bg-red-500/5' : blockNoStock ? 'border-amber-500/30 bg-amber-500/5' : product.isOnSale ? 'border-amber-400/60 bg-amber-400/10 ring-1 ring-amber-400/40 hover:border-amber-400' : 'border-slate-700/50 bg-slate-800/50 hover:border-green-500/30'}`}
+                      className={`w-full text-left p-3 rounded-xl border transition-all active:scale-95 flex items-start gap-3 min-[520px]:block ${product.saleBlocked ? 'border-red-500/40 bg-red-500/5' : blockNoStock ? 'border-amber-500/30 bg-amber-500/5' : product.isOnSale ? 'border-amber-400/60 bg-amber-400/10 ring-1 ring-amber-400/40 hover:border-amber-400' : 'border-slate-700/50 bg-slate-800/50 hover:border-green-500/30'}`}
                     >
                       {product.primaryImageThumbUrl ? (
                         <img
                           src={product.primaryImageThumbUrl}
                           alt=""
                           onClick={(e) => { e.stopPropagation(); setLightbox({ url: product.primaryImageMediumUrl || product.primaryImageThumbUrl, code: product.code, name: product.name, description: product.description ?? null }); }}
-                          className="w-10 h-10 rounded-lg object-cover border border-slate-700 mb-2 cursor-zoom-in"
+                          className="w-12 h-12 min-[520px]:w-10 min-[520px]:h-10 shrink-0 rounded-lg object-cover border border-slate-700 min-[520px]:mb-2 cursor-zoom-in"
                         />
                       ) : (
-                        <div className="w-10 h-10 rounded-lg bg-slate-700/50 flex items-center justify-center mb-2">
+                        <div className="w-12 h-12 min-[520px]:w-10 min-[520px]:h-10 shrink-0 rounded-lg bg-slate-700/50 flex items-center justify-center min-[520px]:mb-2">
                           <ImageIcon size={16} className="text-slate-600" />
                         </div>
                       )}
-                      <p className="text-sm text-white font-medium line-clamp-2 leading-tight">{product.name}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">{product.code}{product.supplierRef ? ` - ${product.supplierRef}` : ''}</p>
-                      {product.isOnSale && <span className="text-[10px] mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-semibold text-amber-950 bg-amber-400">🏷️ Oferta</span>}
-                      {product.saleBlocked && <p className="text-[10px] text-red-400 mt-0.5 inline-flex items-center gap-1"><Lock size={10} /> Bloqueado para venta</p>}
-                      <div className="flex items-center justify-between mt-1">
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-green-400">${product.priceDetal?.toFixed(2)}</p>
-                          {exchangeRate > 0 && (
-                            <p className="text-[10px] text-slate-500 leading-tight">Bs {fmtBs((product.priceDetal || 0) * exchangeRate)}</p>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm text-white font-medium leading-snug min-[520px]:line-clamp-2 min-[520px]:leading-tight">{product.name}</p>
+                        <p className="text-xs text-slate-500 mt-0.5">{product.code}{product.supplierRef ? ` - ${product.supplierRef}` : ''}</p>
+                        {product.isOnSale && <span className="text-[10px] mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full font-semibold text-amber-950 bg-amber-400">🏷️ Oferta</span>}
+                        {product.saleBlocked && <p className="text-[10px] text-red-400 mt-0.5 inline-flex items-center gap-1"><Lock size={10} /> Bloqueado para venta</p>}
+                        <div className="flex items-center justify-between gap-2 mt-1.5 min-[520px]:mt-1">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-green-400">${product.priceDetal?.toFixed(2)}</p>
+                            {exchangeRate > 0 && (
+                              <p className="text-[10px] text-slate-500 leading-tight">Bs {fmtBs((product.priceDetal || 0) * exchangeRate)}</p>
+                            )}
+                          </div>
+                          {!blockNoStock && (
+                            <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${prodStock > 0 ? 'text-green-400 bg-green-500/10' : 'text-amber-400 bg-amber-500/10'}`}>Stock: {prodStock}</span>
                           )}
                         </div>
-                        {!blockNoStock && (
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${prodStock > 0 ? 'text-green-400 bg-green-500/10' : 'text-amber-400 bg-amber-500/10'}`}>Stock: {prodStock}</span>
+                        {!blockNoStock && reserved > 0 && (
+                          <p className="text-xs font-semibold mt-0.5 text-red-500">Disponible: {available} <span className="text-red-400 font-normal">({reserved} en espera)</span></p>
                         )}
+                        {blockNoStock && <p className="text-[10px] text-amber-400 mt-0.5 inline-flex items-center gap-1"><Lock size={10} /> Sin stock · Autorizar</p>}
                       </div>
-                      {!blockNoStock && reserved > 0 && (
-                        <p className="text-xs font-semibold mt-0.5 text-red-500">Disponible: {available} <span className="text-red-400 font-normal">({reserved} en espera)</span></p>
-                      )}
-                      {blockNoStock && <p className="text-[10px] text-amber-400 mt-0.5 inline-flex items-center gap-1"><Lock size={10} /> Sin stock · Autorizar</p>}
                     </button>
                   );
                 })}
