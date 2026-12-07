@@ -5,6 +5,8 @@ import { chatbotCostUsd, chatbotProviderFor, chatbotRequiredEnvVar } from './cha
 import { parseOpenAiChatResponse, toOpenAiMessages, toOpenAiTools } from './chatbot-llm.ts';
 
 // 1. Deteccion de proveedor y variable de entorno
+assert.equal(chatbotProviderFor('anthropic/claude-haiku-5.5'), 'openrouter');
+assert.equal(chatbotRequiredEnvVar('anthropic/claude-haiku-5.5'), 'OPENROUTER_API_KEY');
 assert.equal(chatbotProviderFor('google/gemini-3.5-flash-lite'), 'openrouter');
 assert.equal(chatbotRequiredEnvVar('google/gemini-3.5-flash-lite'), 'OPENROUTER_API_KEY');
 assert.equal(chatbotProviderFor('google/gemini-3.8-flash'), 'openrouter');

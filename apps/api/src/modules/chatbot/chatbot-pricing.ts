@@ -13,7 +13,9 @@ export interface ChatbotModelMeta {
 }
 
 const PRICES: Record<string, ChatbotModelMeta> = {
-  // Gemini vía OpenRouter (recomendado en Venezuela: saldo prepago sin bloqueo de tarjetas)
+  // OpenRouter (recomendado en Venezuela: saldo prepago sin bloqueo de tarjetas)
+  'anthropic/claude-haiku-5.5':   { provider: 'openrouter', input: 0.10,  output: 0.50,  cacheReadMult: 0.10, cacheWriteMult: 1.25 },
+  'anthropic/claude-sonnet-5.5':  { provider: 'openrouter', input: 2.00,  output: 10.0,  cacheReadMult: 0.10, cacheWriteMult: 1.25 },
   'google/gemini-3.5-flash-lite': { provider: 'openrouter', input: 0.30,  output: 2.50,  cacheReadMult: 0.25, cacheWriteMult: 1 },
   'google/gemini-3.8-flash':      { provider: 'openrouter', input: 0.825, output: 4.125, cacheReadMult: 0.25, cacheWriteMult: 1 },
   'google/gemini-3.1-flash-lite': { provider: 'openrouter', input: 0.25,  output: 1.50,  cacheReadMult: 0.25, cacheWriteMult: 1 },

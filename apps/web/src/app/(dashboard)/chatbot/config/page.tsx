@@ -270,8 +270,10 @@ export default function ChatbotConfigPage() {
               <label className="block text-xs font-medium text-slate-400 mb-1">Modelo</label>
               <select value={cfg.model} onChange={(e) => set('model', e.target.value)} className="input-field !py-2 text-sm">
                 <optgroup label="OpenRouter (recomendado)">
-                  <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash Lite · OpenRouter (recomendado)</option>
-                  <option value="google/gemini-3.8-flash">Gemini 3.8 Flash · OpenRouter (mayor calidad)</option>
+                  <option value="anthropic/claude-haiku-5.5">Claude Haiku 5.5 · OpenRouter (recomendado)</option>
+                  <option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5 · OpenRouter (más caro)</option>
+                  <option value="google/gemini-3.8-flash">Gemini 3.8 Flash · OpenRouter</option>
+                  <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash Lite · OpenRouter (rápido)</option>
                   <option value="google/gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · OpenRouter</option>
                   <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash Lite · OpenRouter (más económico)</option>
                 </optgroup>
