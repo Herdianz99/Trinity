@@ -356,8 +356,10 @@ export class ProductsCatalogPhotosReportService {
     doc.rect(0, fy, W, 92).fill(INK);
     doc.fillColor('#bbe6c8').font('Helvetica-Bold').fontSize(12)
       .text(rateNote, M, fy + 26, { width: cw, align: 'center', lineBreak: false });
+    const footerBrand = (process.env.CATALOG_SOCIAL_HANDLE || '').trim()
+      || (/trebol/i.test(company) ? '@inversioneseltrebol' : company.toUpperCase());
     doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(18)
-      .text('@inversioneseltrebol', M, fy + 50, { width: cw, align: 'center', lineBreak: false });
+      .text(footerBrand, M, fy + 50, { width: cw, align: 'center', lineBreak: false });
   }
 
   // Recuadro gris con la leyenda "Sin foto" cuando el producto no tiene imagen.

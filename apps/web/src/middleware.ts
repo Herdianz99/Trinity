@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 // /clover: imagen del avatar del totem; el optimizador de next/image la pide sin cookies.
-const publicPaths = ['/login', '/api/auth/login', '/api/auth/refresh', '/manifest.webmanifest', '/sw.js', '/icons', '/clover/'];
+// /api/tenant-info: nombre público y selector de empresas del grupo para /login (sin auth).
+const publicPaths = ['/login', '/api/auth/login', '/api/auth/refresh', '/api/tenant-info', '/manifest.webmanifest', '/sw.js', '/icons', '/clover/'];
 
 // Map route prefixes to acceptable permission keys (ANY of them grants access)
 // More specific routes must come before less specific ones

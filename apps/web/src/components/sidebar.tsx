@@ -805,15 +805,14 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
             <span className="text-xs font-semibold text-emerald-300 leading-tight break-words">{companyName}</span>
           </div>
         )}
-        {/* Selector para saltar a otra empresa (abre en pestaña nueva) */}
+        {/* Selector para saltar a otra empresa del mismo grupo (solo si hay 2+ empresas) */}
         {!collapsed && (
-          <div className="px-2 mb-3">
-            <CompanySwitcher
-              label="Cambiar empresa"
-              align="start"
-              triggerClassName="flex items-center gap-1.5 w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium hover:bg-slate-700/60 hover:text-white transition-colors"
-            />
-          </div>
+          <CompanySwitcher
+            label="Cambiar empresa"
+            align="start"
+            wrapperClassName="px-2 mb-3"
+            triggerClassName="flex items-center gap-1.5 w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-xs font-medium hover:bg-slate-700/60 hover:text-white transition-colors"
+          />
         )}
         {!collapsed && user && (
           <div className="px-2 mb-3">

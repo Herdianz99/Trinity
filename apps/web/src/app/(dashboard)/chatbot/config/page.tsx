@@ -81,13 +81,13 @@ interface CategoryNode { id: string; name: string; children?: CategoryNode[] }
 interface ProductHit { id: string; code: string; name: string }
 
 const TEXT_FIELDS: { key: keyof Config; label: string; placeholder: string; rows: number }[] = [
-  { key: 'greeting', label: 'Saludo', placeholder: 'Ej: ¡Hola amig@! Bienvenido a Inversiones El Trébol, ¿en qué te ayudo?', rows: 2 },
+  { key: 'greeting', label: 'Saludo', placeholder: 'Ej: ¡Hola! Bienvenido a nuestra tienda, ¿en qué te puedo ayudar?', rows: 2 },
   { key: 'addressText', label: 'Dirección', placeholder: 'Dirección de la tienda y punto de referencia', rows: 2 },
   { key: 'hoursText', label: 'Horario', placeholder: 'Ej: Lunes a sábado 8:00 am a 5:00 pm, domingos 8:00 am a 1:00 pm', rows: 2 },
   { key: 'deliveryText', label: 'Delivery', placeholder: 'Zonas, costo y condiciones. Si se deja vacío, el bot pasa esas preguntas a un asesor.', rows: 3 },
   { key: 'paymentText', label: 'Formas de pago', placeholder: 'Ej: Bolívares a tasa BCV, divisas en efectivo y Cashea', rows: 2 },
-  { key: 'partnersText', label: 'Aliados (productos que no tenemos)', placeholder: 'Ej: Aceros Portuguesa 0424-5303516 (láminas, zunchos y acero que no tengamos)', rows: 2 },
-  { key: 'extraInfo', label: 'Otra información que el bot puede dar', placeholder: 'Preguntas frecuentes: cortes de cabilla, ventas al mayor, garantías generales...', rows: 4 },
+  { key: 'partnersText', label: 'Aliados (productos que no tenemos)', placeholder: 'Ej: Empresa aliada 0424-0000000 (productos o líneas que no manejamos)', rows: 2 },
+  { key: 'extraInfo', label: 'Otra información que el bot puede dar', placeholder: 'Preguntas frecuentes: ventas al mayor, garantías generales, servicios...', rows: 4 },
 ];
 
 export default function ChatbotConfigPage() {

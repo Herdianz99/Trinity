@@ -3,10 +3,11 @@ import type { MetadataRoute } from 'next';
 // Next App Router sirve esto en /manifest.webmanifest con el content-type correcto
 // y agrega el <link rel="manifest"> automaticamente.
 export default function manifest(): MetadataRoute.Manifest {
+  const appName = (process.env.NEXT_PUBLIC_APP_NAME || '').trim() || 'Trinity ERP';
   return {
-    name: 'El Trebol — Trinity ERP',
-    short_name: 'El Trebol',
-    description: 'ERP para ferreterias venezolanas',
+    name: appName === 'Trinity ERP' ? 'Trinity ERP' : `${appName} — Trinity ERP`,
+    short_name: appName,
+    description: 'Trinity ERP — Sistema de gestión empresarial',
     start_url: '/',
     scope: '/',
     display: 'standalone',

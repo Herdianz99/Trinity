@@ -8,6 +8,7 @@ import { useVoice } from './use-voice';
 import { textForSpeech } from '@/lib/kiosk-speech';
 import AttractLoop, { TotemPlaylist, buildSequence } from './attract-loop';
 import { jsHeapMb, reportBoot, reportDiag } from './totem-diagnostics';
+import { fetchTenantInfo, type TenantInfo } from '@/lib/companies';
 
 const GREETING = '¡Hola! Soy Clover. Mantén presionado el botón verde y dime qué estás buscando.';
 const ERROR_TEXT = 'Ahora no puedo responder. Pregúntale a un vendedor, por favor.';
@@ -51,12 +52,18 @@ export default function TotemPage() {
   const convId = useRef<string | null>(null);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>();
   const [playlist, setPlaylist] = useState<TotemPlaylist | null>(null);
+  const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [attract, setAttract] = useState(false);
   const lastActivity = useRef(Date.now());
 
   const go = (s: CloverState) => { stateRef.current = s; setState(s); };
 
   useEffect(() => { document.title = 'Clover | Trinity ERP'; }, []);
+  useEffect(() => {
+    let active = true;
+    fetchTenantInfo().then((info) => { if (active) setTenant(info); });
+    return () => { active = false; };
+  }, []);
 
   // Sin uso por un minuto: el siguiente cliente empieza de cero (incluyendo carrito abandonado).
   const reset = useCallback(() => {
@@ -344,7 +351,7 @@ export default function TotemPage() {
         onPointerLeave={() => clearTimeout(voiceHold.current)}
         className="mb-1 rounded-full bg-emerald-500/15 px-4 py-1 text-sm font-bold uppercase tracking-[0.25em] text-emerald-300 ring-1 ring-emerald-400/30"
       >
-        Clover · Asistente El Trébol
+        {tenant?.brandName ? `Clover · ${tenant.brandName}` : 'Clover · Asistente virtual'}
       </span>
 
       {voicePanel && (

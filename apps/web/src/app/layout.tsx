@@ -8,17 +8,19 @@ const inter = Inter({
   variable: '--font-inter',
 });
 
+const APP_NAME = (process.env.NEXT_PUBLIC_APP_NAME || '').trim() || 'Trinity ERP';
+
 export const metadata: Metadata = {
   title: {
     default: 'Trinity ERP',
     template: '%s | Trinity ERP',
   },
-  description: 'ERP para ferreterias venezolanas',
-  applicationName: 'El Trebol',
+  description: 'Trinity ERP — Sistema de gestión empresarial',
+  applicationName: APP_NAME,
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'El Trebol',
+    title: APP_NAME,
   },
   icons: {
     icon: '/icons/icon-192.png',

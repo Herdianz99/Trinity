@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
+import { fetchTenantInfo, type TenantInfo } from '@/lib/companies';
 
 interface InvoiceDetail {
   id: string;
@@ -162,7 +163,14 @@ export default function InvoiceDetailPage() {
   const id = params.id as string;
 
   const [invoice, setInvoice] = useState<InvoiceDetail | null>(null);
+  const [tenant, setTenant] = useState<TenantInfo | null>(null);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    fetchTenantInfo().then((info) => { if (active) setTenant(info); });
+    return () => { active = false; };
+  }, []);
   const [error, setError] = useState('');
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
@@ -424,22 +432,16 @@ export default function InvoiceDetailPage() {
     }
   };
 
-  // "Reporte Zelle": mismo ticket 80mm pero con la cabecera de la empresa grande HARDCODEADA
-  // (el comprobante Zelle usa los datos de la cuenta que recibe el pago). Siempre disponible,
-  // sin importar si la factura es fiscal o nota.
+  // "Reporte Zelle": mismo ticket 80mm pero con la cabecera de la cuenta receptora
+  // resuelta en el servidor (/api/tenant-info). Solo disponible si está configurada
+  // (Grupo El Trébol por defecto o variables ZELLE_REPORT_COMPANY_* en .env).
   const handlePrintZelle = async () => {
-    if (!invoice) return;
+    if (!invoice || !tenant?.zelleReportCompany) return;
     setTicketLoading(true);
     setMessage(null);
     try {
       const { printReceipt } = await import('@/lib/print-receipt');
-      const zelleCompany = {
-        companyName: 'INVERSIONES EL TREBOL 2017, C.A',
-        rif: 'J-40990760-0',
-        address: '  Calle 31 con avenida 35, y 36, Acarigua 3303',
-        phone: '+58 424-5731353',
-      };
-      await printReceipt(invoice, zelleCompany);
+      await printReceipt(invoice, tenant.zelleReportCompany);
     } catch (err: any) {
       setMessage({ type: 'error', text: `No se pudo generar el reporte Zelle: ${err.message}` });
     } finally {
@@ -649,7 +651,7 @@ export default function InvoiceDetailPage() {
                     {ticketLoading ? <Loader2 size={14} className="animate-spin" /> : <Printer size={14} />} Imprimir ticket
                   </DropdownMenuItem>
                 )}
-                {canPrintPdf && (
+                {canPrintPdf && tenant?.zelleReportCompany && (
                   <DropdownMenuItem
                     onClick={() => handlePrintZelle()}
                     disabled={ticketLoading}

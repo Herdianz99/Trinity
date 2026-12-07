@@ -44,6 +44,28 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🏷️ Marca blanca y selector de empresas escalable por grupo (2026-12-07, Sesión 201) — ⏳ PENDIENTE DEPLOY
+- **Selector de empresas multi-grupo del lado del servidor (`apps/web/src/lib/companies-server.ts` + `GET /api/tenant-info`):**
+  - El listado de empresas del Grupo El Trébol ya **no viaja en el bundle JS del navegador** (`companies.ts` ahora solo expone tipos + caché `fetchTenantInfo()`).
+  - Nueva ruta pública `GET /api/tenant-info` (`force-dynamic`, registrada en `publicPaths` de `middleware.ts`): lee el `Host` real (`x-forwarded-host`/`host`) y las variables opcionales de entorno en runtime (sin rebuild):
+    - `COMPANY_SWITCHER` (`"Sucursal 1|https://s1.dom.com;Sucursal 2|https://s2.dom.com"`, o `"none"` para forzar apagado) / `COMPANY_SWITCHER_JSON`.
+    - `COMPANY_BRAND_NAME` (nombre visible en login y tótem).
+    - `COMPANY_RULES_PDF_URL` / `COMPANY_RULES_PDF_NAME` (PDF de reglamento interno en `/mi-perfil`).
+    - `ZELLE_REPORT_COMPANY_NAME` / `_RIF` / `_ADDRESS` / `_PHONE` (cabecera opcional de "Reporte Zelle").
+  - **Regla de visibilidad:** si el dominio pertenece a los 7 hosts oficiales del Grupo El Trébol y no hay `COMPANY_SWITCHER` configurado, mantiene el comportamiento actual sin tocar ningún `.env`. En cualquier otro dominio sin grupo (o cuando un cliente externo empieza con 1 sola empresa), `CompanySwitcher` retorna `null` y **no se muestra ni en `/login` ni en el sidebar**. Cuando el cliente externo agrega una 2da empresa en `COMPANY_SWITCHER`, el selector aparece automáticamente mostrando solo sus empresas.
+  - Pruebas unitarias en `apps/web/src/lib/companies-server.check.ts` (`ALL PASSED`).
+- **Limpieza de marcas fijas de El Trébol (white-label):**
+  - `layout.tsx` y `manifest.ts`: nombre PWA/app por defecto `Trinity ERP` (configurable con `NEXT_PUBLIC_APP_NAME`) y descripción genérica `"Trinity ERP — Sistema de gestión empresarial"`.
+  - `/mi-perfil`: botón "Reglamento interno" solo aparece si `reglamentoUrl` aplica al grupo/instalación (mantiene el PDF actual en las 7 empresas El Trébol; oculto en clientes externos).
+  - `/sales/invoices/[id]`: "Reporte Zelle" solo aparece y usa los datos resueltos desde `/api/tenant-info` (sin hardcodear `INVERSIONES EL TREBOL 2017, C.A` en el bundle cliente).
+  - `/totem`: etiqueta dinámica `Clover · {brandName}` o `Clover · Asistente virtual`.
+  - `/chatbot/config`: placeholders genéricos sin mencionar El Trébol ni Aceros.
+  - Backend `products-catalog-photos-report.service.ts`: pie de contraportada usa `CATALOG_SOCIAL_HANDLE` o `@inversioneseltrebol` solo si el nombre de la empresa contiene "Trébol", y si no el nombre de la empresa en mayúsculas.
+- **Intervenciones directas en producción hoy (2026-12-07, solo datos):**
+  - **Aceros (`aceros_db`):** factura `VTA-26-00004683` y su `SalesBookEntry` cambiados de `CLI-015395` (`*** CLIENTE FINAL ***`) a `CLI-001937` (`CARLOS RATIA`, `V-20644692`).
+  - **Grande (`trinity_db`):** eliminada línea `HRA124821` (cant. 3, `$28,38`) de `FC-00915`; recalculados totales de `FC-00915` y su `Payable` (`PENDING`) a `$1.148,18` (`Bs 1.030.535,53`), stock `HRA124821` `3→0` y eliminado el `StockMovement` `PURCHASE` asociado.
+  - **Total Turén (`totalturen_db`):** reasignada línea de compra `FC-00049` (cant. 2), `StockMovement` y stock (`2`) de `THKID12221L` → `THKISD12221L`; ficha vieja `THKID12221L` desactivada con stock `0`.
+
 ## 🚛 Control de Camiones: Material Hierro + pantalla detalle de viaje + PDF imprimible con observaciones a mano (2026-12-02, Sesión 200) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (2026-12-02, `24b8589b`)
 - **BD (migración idempotente `20261202153000_fleet_cargo_material_hierro`, espejada en `deploy/fix-schema.sql`):**
   - Agregado `MATERIAL_HIERRO` al enum `TruckCargoType` (`ALTER TYPE "TruckCargoType" ADD VALUE IF NOT EXISTS 'MATERIAL_HIERRO'`).

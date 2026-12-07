@@ -6,6 +6,7 @@ import {
   KeyRound, Lock, Eye, EyeOff, CheckCircle,
 } from 'lucide-react';
 import { NotificationAttachmentsView, type NotificationAttachment } from '@/components/notification-attachments';
+import { fetchTenantInfo, type TenantInfo } from '@/lib/companies';
 
 /* ---------- helpers ---------- */
 const fmt = (n: number) => (n ?? 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -111,8 +112,14 @@ export default function MiPerfilPage() {
   const [pwError, setPwError] = useState('');
   const [pwSuccess, setPwSuccess] = useState(false);
   const [pwLoading, setPwLoading] = useState(false);
+  const [tenant, setTenant] = useState<TenantInfo | null>(null);
 
   useEffect(() => { document.title = 'Mi Perfil | Trinity ERP'; }, []);
+  useEffect(() => {
+    let active = true;
+    fetchTenantInfo().then((info) => { if (active) setTenant(info); });
+    return () => { active = false; };
+  }, []);
 
   async function loadNotifs() { setNotifs(await getJson('/api/proxy/notifications/me/inbox')); }
 
@@ -245,11 +252,13 @@ export default function MiPerfilPage() {
               <Info icon={<CalendarClock size={15} />} label="Días de crédito" value={c.creditDays} />
             </div>
             <p className="mt-4 text-[11px] text-slate-500 border-t border-slate-700/50 pt-3">Si algún dato está incorrecto, contacta a Recursos Humanos.</p>
-            {/* PDF estatico en apps/web/public/docs */}
-            <a href="/docs/reglamento-interno-grupo-trebol.pdf" download="Reglamento Interno Grupo Trebol.pdf"
-              className="mt-4 w-full btn-secondary !py-2 text-sm flex items-center justify-center gap-2">
-              <FileDown size={15} className="text-emerald-400" /> Reglamento interno
-            </a>
+            {/* PDF de reglamento interno (solo si está configurado para este grupo/empresa) */}
+            {tenant?.reglamentoUrl && (
+              <a href={tenant.reglamentoUrl} download={tenant.reglamentoFilename || 'Reglamento Interno.pdf'}
+                className="mt-4 w-full btn-secondary !py-2 text-sm flex items-center justify-center gap-2">
+                <FileDown size={15} className="text-emerald-400" /> Reglamento interno
+              </a>
+            )}
           </div>
         </Reveal>
 

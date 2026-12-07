@@ -99,6 +99,10 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 201 (2026-12-07) — Marca blanca y selector de empresas escalable por grupo
+- **Selector multi-grupo server-side (`companies-server.ts` + `GET /api/tenant-info`):** resuelve en runtime (sin rebuild ni fugas en el bundle cliente) las empresas del grupo por `Host` o variables `COMPANY_SWITCHER` / `COMPANY_SWITCHER_JSON` / `COMPANY_BRAND_NAME`. Las 7 empresas actuales de El Trébol siguen funcionando sin tocar sus `.env`; cualquier dominio no registrado o cliente externo con 1 sola empresa oculta `CompanySwitcher` en `/login` y `sidebar.tsx`, y al añadir 2+ empresas en `COMPANY_SWITCHER` muestra solo las suyas.
+- **Limpieza white-label:** `layout.tsx`/`manifest.ts` (`Trinity ERP` / `NEXT_PUBLIC_APP_NAME`), `/mi-perfil` (reglamento interno condicional vía `COMPANY_RULES_PDF_URL`), `/sales/invoices/[id]` ("Reporte Zelle" condicional vía `ZELLE_REPORT_COMPANY_*`), `/totem` (`Clover · {brandName}`), `/chatbot/config` (placeholders neutros) y `products-catalog-photos-report.service.ts` (`CATALOG_SOCIAL_HANDLE` o nombre de la empresa). Sin migraciones.
+
 #### Sesión 200 (2026-12-02) — Control de Camiones: Material Hierro, detalle de viaje `/camiones/[id]` y PDF imprimible
 - **BD (migración `20261202153000_fleet_cargo_material_hierro` + `deploy/fix-schema.sql`):** nuevo valor `MATERIAL_HIERRO` (`"Material Hierro"`) en enum `TruckCargoType`.
 - **API (`modules/fleet/`):** nuevo `FleetTripPdfService` (`fleet-trip-pdf.service.ts`) y endpoint `GET /fleet/trips/:id/pdf` que genera la **Hoja de Ruta y Control de Viaje** (1 página carta vertical, hora Caracas) con bloque amplio rayado para observaciones a mano del chofer, campos de llegada imprimibles cuando está `IN_ROUTE` y 3 líneas de firma.

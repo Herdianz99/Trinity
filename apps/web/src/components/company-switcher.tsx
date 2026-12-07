@@ -5,28 +5,39 @@ import { Building2, ChevronDown, Check, ExternalLink } from 'lucide-react';
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
-import { COMPANIES, findCompanyByHost } from '@/lib/companies';
+import { fetchTenantInfo, type TenantInfo } from '@/lib/companies';
 
-// Menú para saltar entre las empresas del grupo. La empresa actual se detecta por hostname
-// y se marca; las demás abren su URL en una PESTAÑA NUEVA (cada empresa es independiente,
-// se entra con su propio login). `label` permite mostrar un nombre exacto (ej. el de la
-// config) en el disparador; si no, usa el nombre amigable de la empresa detectada.
+// Menú para saltar entre las empresas del grupo. La lista viene del servidor
+// (/api/tenant-info) según el hostname y la configuración de la instalación:
+// - Si la instalación solo tiene 1 empresa (o su dominio no pertenece a un grupo),
+//   retorna null y NO se muestra ni en el login ni en el menú lateral.
+// - Si el grupo tiene 2+ empresas, marca la actual y abre las demás en pestaña nueva.
 export default function CompanySwitcher({
   label,
   triggerClassName,
+  wrapperClassName,
   align = 'start',
 }: {
   label?: string;
   triggerClassName?: string;
+  wrapperClassName?: string;
   align?: 'start' | 'end' | 'center';
 }) {
-  const [host, setHost] = useState('');
-  useEffect(() => { setHost(window.location.hostname.toLowerCase()); }, []);
+  const [info, setInfo] = useState<TenantInfo | null>(null);
 
-  const current = findCompanyByHost(host);
-  const triggerText = label || current?.name || 'Seleccionar empresa';
+  useEffect(() => {
+    let active = true;
+    fetchTenantInfo().then((data) => {
+      if (active) setInfo(data);
+    });
+    return () => { active = false; };
+  }, []);
 
-  return (
+  if (!info || info.companies.length < 2) return null;
+
+  const triggerText = label || info.current?.name || 'Seleccionar empresa';
+
+  const dropdown = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
@@ -42,8 +53,8 @@ export default function CompanySwitcher({
       <DropdownMenuContent align={align} className="bg-slate-800 border-slate-700 text-slate-200 min-w-[240px]">
         <DropdownMenuLabel className="text-slate-400 text-xs">Ir a otra empresa</DropdownMenuLabel>
         <DropdownMenuSeparator className="bg-slate-700" />
-        {COMPANIES.map((c) => {
-          const isCurrent = c.host === host;
+        {info.companies.map((c) => {
+          const isCurrent = c.host === info.host;
           return (
             <DropdownMenuItem
               key={c.key}
@@ -62,4 +73,6 @@ export default function CompanySwitcher({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+
+  return wrapperClassName ? <div className={wrapperClassName}>{dropdown}</div> : dropdown;
 }
