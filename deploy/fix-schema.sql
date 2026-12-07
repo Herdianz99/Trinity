@@ -3195,7 +3195,7 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 CREATE TABLE IF NOT EXISTS "ChatbotConfig" (
     "id" TEXT NOT NULL DEFAULT 'default',
     "enabled" BOOLEAN NOT NULL DEFAULT false,
-    "model" TEXT NOT NULL DEFAULT 'claude-haiku-5-5',
+    "model" TEXT NOT NULL DEFAULT 'anthropic/claude-haiku-5.5',
     "effort" TEXT NOT NULL DEFAULT 'low',
     "botName" TEXT NOT NULL DEFAULT 'Asistente virtual',
     "greeting" TEXT,
@@ -3522,3 +3522,6 @@ ALTER TABLE "TotemConfig" ADD COLUMN IF NOT EXISTS "orderSellerId" TEXT;
 DO $$ BEGIN
     ALTER TABLE "TotemConfig" ADD CONSTRAINT "TotemConfig_orderSellerId_fkey" FOREIGN KEY ("orderSellerId") REFERENCES "Seller"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+-- ===== Chatbot: modelo por defecto OpenRouter Claude Haiku 5.5 (20261207180000_chatbot_default_openrouter) =====
+ALTER TABLE "ChatbotConfig" ALTER COLUMN "model" SET DEFAULT 'anthropic/claude-haiku-5.5';

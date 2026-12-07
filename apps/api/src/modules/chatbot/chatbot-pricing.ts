@@ -58,7 +58,7 @@ export function chatbotCostUsd(model: string, u: ChatbotUsage): number {
   if (typeof u.provider_cost_usd === 'number' && Number.isFinite(u.provider_cost_usd) && u.provider_cost_usd >= 0) {
     return u.provider_cost_usd;
   }
-  const p = PRICES[model] ?? PRICES['google/gemini-3.5-flash-lite'];
+  const p = PRICES[model] ?? PRICES['anthropic/claude-haiku-5.5'];
   const perTok = (usd: number) => usd / 1_000_000;
   return (
     u.input_tokens * perTok(p.input) +

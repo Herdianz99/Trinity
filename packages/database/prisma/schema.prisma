@@ -3232,11 +3232,11 @@ enum ChatbotMessageRole {
 }
 
 // Fila unica de configuracion del bot (textos editables, descuento, excepciones, tope de gasto).
-// La API key va en ANTHROPIC_API_KEY (.env), nunca aqui.
+// Las API keys van en OPENROUTER_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY (.env), nunca aqui.
 model ChatbotConfig {
   id                         String    @id @default("default")
   enabled                    Boolean   @default(false)
-  model                      String    @default("claude-haiku-5-5")
+  model                      String    @default("anthropic/claude-haiku-5.5")
   effort                     String    @default("low")
   botName                    String    @default("Asistente virtual")
   greeting                   String?
