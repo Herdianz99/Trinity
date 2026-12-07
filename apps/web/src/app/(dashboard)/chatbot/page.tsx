@@ -28,7 +28,7 @@ interface Conversation {
   costUsd: number;
   messages: Msg[];
 }
-interface ConfigView { enabled: boolean; apiKeyConfigured: boolean; model: string; botName: string }
+interface ConfigView { enabled: boolean; apiKeyConfigured: boolean; requiredEnvVar?: string; model: string; botName: string }
 interface Stats { monthCostUsd: number; monthlyBudgetUsd: number }
 
 const STORAGE_KEY = 'chatbot-test-conversation';
@@ -188,7 +188,7 @@ export default function ChatbotTestPage() {
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
           <span>
             {!config!.apiKeyConfigured
-              ? 'Falta la API key de Anthropic (ANTHROPIC_API_KEY en el .env del API). Mientras tanto puedes probar el buscador del bot a la derecha, que no gasta.'
+              ? `Falta la API key configurada para el modelo ${config!.model} (${config!.requiredEnvVar || 'API key'} en el .env del API). Mientras tanto puedes probar el buscador del bot a la derecha, que no gasta.`
               : <>El bot está apagado. Actívalo en <Link href="/chatbot/config" className="underline">Configuración</Link>.</>}
           </span>
         </div>

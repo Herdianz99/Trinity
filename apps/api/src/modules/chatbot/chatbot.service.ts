@@ -13,7 +13,8 @@ import { buildChatbotSystemPrompt } from './chatbot-prompt';
 import { numbersIn, unverifiedPrices } from './price-guard';
 import { isLongList, listLines } from './list-guard';
 import { KioskToolCall, MAX_KIOSK_CARDS, pickKioskProducts } from './kiosk';
-import { chatbotCostUsd } from './chatbot-pricing';
+import { chatbotCostUsd, chatbotProviderFor, chatbotRequiredEnvVar } from './chatbot-pricing';
+import { callOpenAiCompatibleChat, LlmHttpError, NormalizedLlmResponse } from './chatbot-llm';
 import { TotemCallsService } from './totem-calls.service';
 import { UpdateChatbotConfigDto } from './dto/chatbot.dto';
 import {
@@ -111,13 +112,88 @@ export class ChatbotService {
     private totemCalls: TotemCallsService,
   ) {}
 
-  private apiKey(): string {
+  private anthropicKey(): string {
     return (this.config.get<string>('ANTHROPIC_API_KEY') || '').trim();
   }
 
+  private openRouterKey(): string {
+    return (this.config.get<string>('OPENROUTER_API_KEY') || '').trim();
+  }
+
+  private geminiKey(): string {
+    return (this.config.get<string>('GEMINI_API_KEY') || '').trim();
+  }
+
+  private apiKeyFor(model: string): string {
+    const provider = chatbotProviderFor(model);
+    if (provider === 'openrouter') return this.openRouterKey();
+    if (provider === 'gemini') return this.geminiKey();
+    return this.anthropicKey();
+  }
+
   private anthropic(): Anthropic {
-    if (!this.client) this.client = new Anthropic({ apiKey: this.apiKey(), maxRetries: 2, timeout: 60_000 });
+    if (!this.client) this.client = new Anthropic({ apiKey: this.anthropicKey(), maxRetries: 2, timeout: 60_000 });
     return this.client;
+  }
+
+  private async callLlm(
+    cfg: ChatbotConfig,
+    systemPrompt: string,
+    turns: Anthropic.MessageParam[],
+    toolChoice: 'auto' | 'none' = 'auto',
+  ): Promise<NormalizedLlmResponse> {
+    const provider = chatbotProviderFor(cfg.model);
+    if (provider === 'openrouter' || provider === 'gemini') {
+      const baseUrl =
+        provider === 'openrouter'
+          ? (this.config.get<string>('OPENROUTER_BASE_URL') || 'https://openrouter.ai/api/v1')
+          : (this.config.get<string>('GEMINI_OPENAI_BASE_URL') || 'https://generativelanguage.googleapis.com/v1beta/openai');
+      return callOpenAiCompatibleChat({
+        provider,
+        baseUrl,
+        apiKey: this.apiKeyFor(cfg.model),
+        model: cfg.model,
+        systemPrompt,
+        turns,
+        tools: TOOLS,
+        toolChoice,
+        effort: cfg.effort,
+        maxTokens: 4096,
+      });
+    }
+
+    const system: Anthropic.TextBlockParam[] = [
+      { type: 'text', text: systemPrompt, cache_control: { type: 'ephemeral' } },
+    ];
+    const res = await this.anthropic().messages.create({
+      model: cfg.model,
+      max_tokens: 4096,
+      system,
+      tools: TOOLS,
+      ...(toolChoice === 'none' ? { tool_choice: { type: 'none' as const } } : {}),
+      messages: turns,
+      output_config: { effort: cfg.effort as 'low' | 'medium' | 'high' },
+    });
+    const rawStop = String(res.stop_reason ?? 'unknown');
+    const stopReason: NormalizedLlmResponse['stopReason'] =
+      rawStop === 'tool_use'
+        ? 'tool_use'
+        : rawStop === 'end_turn' || rawStop === 'stop_sequence'
+          ? 'end_turn'
+          : rawStop === 'max_tokens'
+            ? 'max_tokens'
+            : 'other';
+    return {
+      stopReason,
+      rawStopReason: rawStop,
+      content: res.content,
+      usage: {
+        input_tokens: res.usage.input_tokens,
+        output_tokens: res.usage.output_tokens,
+        cache_read_input_tokens: res.usage.cache_read_input_tokens ?? 0,
+        cache_creation_input_tokens: res.usage.cache_creation_input_tokens ?? 0,
+      },
+    };
   }
 
   // ---------- Configuracion ----------
@@ -130,7 +206,17 @@ export class ChatbotService {
     // crossSellAnalyzedAt no va: la pantalla de Configuracion reenvia todo en el PATCH y el DTO lo rechazaria
     // (la fecha del analisis la da GET /chatbot/cross-sell/rules).
     const { crossSellAnalyzedAt: _analyzedAt, ...cfg } = await this.getConfig();
-    return { ...cfg, apiKeyConfigured: !!this.apiKey() };
+    return {
+      ...cfg,
+      apiKeyConfigured: !!this.apiKeyFor(cfg.model),
+      provider: chatbotProviderFor(cfg.model),
+      requiredEnvVar: chatbotRequiredEnvVar(cfg.model),
+      availableProviders: {
+        openrouter: !!this.openRouterKey(),
+        gemini: !!this.geminiKey(),
+        anthropic: !!this.anthropicKey(),
+      },
+    };
   }
 
   async updateConfig(dto: UpdateChatbotConfigDto) {
@@ -458,7 +544,9 @@ export class ChatbotService {
     if (conv.status !== 'BOT') throw new ConflictException('Esta conversación ya la está atendiendo un asesor');
     const cfg = await this.getConfig();
     if (!cfg.enabled) throw new ConflictException('El bot está apagado (Chatbot → Configuración)');
-    if (!this.apiKey()) throw new ConflictException('Falta configurar ANTHROPIC_API_KEY en el servidor');
+    if (!this.apiKeyFor(cfg.model)) {
+      throw new ConflictException(`Falta configurar ${chatbotRequiredEnvVar(cfg.model)} en el servidor`);
+    }
     const clean = (text || '').trim().slice(0, 2000);
     if (!clean && images.length === 0) throw new ConflictException('Mensaje vacío');
 
@@ -491,13 +579,7 @@ export class ChatbotService {
         ? this.prisma.totemConfig.findUnique({ where: { id: 'default' }, select: { allowOrdering: true } })
         : Promise.resolve(null),
     ]);
-    const system: Anthropic.TextBlockParam[] = [
-      {
-        type: 'text',
-        text: buildChatbotSystemPrompt(cfg, company?.companyName ?? '', conv.channel, Boolean(totemCfg?.allowOrdering)),
-        cache_control: { type: 'ephemeral' },
-      },
-    ];
+    const systemPrompt = buildChatbotSystemPrompt(cfg, company?.companyName ?? '', conv.channel, Boolean(totemCfg?.allowOrdering));
     const messages = await this.history(conversationId);
     const newTurns: Anthropic.MessageParam[] = [];
     const toolLog: ToolCallLog[] = [];
@@ -518,20 +600,13 @@ export class ChatbotService {
     try {
       for (let round = 0; ; round++) {
         if (round >= MAX_TOOL_ROUNDS) { failure = 'demasiadas_vueltas'; break; }
-        const res = await this.anthropic().messages.create({
-          model: cfg.model,
-          max_tokens: 4096,
-          system,
-          tools: TOOLS,
-          messages: [...messages, ...newTurns],
-          output_config: { effort: cfg.effort as 'low' | 'medium' | 'high' },
-        });
+        const res = await this.callLlm(cfg, systemPrompt, [...messages, ...newTurns], 'auto');
         usage.input += res.usage.input_tokens;
         usage.output += res.usage.output_tokens;
         usage.cacheRead += res.usage.cache_read_input_tokens ?? 0;
         usage.cost += chatbotCostUsd(cfg.model, res.usage);
 
-        if (res.stop_reason === 'tool_use') {
+        if (res.stopReason === 'tool_use') {
           newTurns.push({ role: 'assistant', content: res.content as Anthropic.ContentBlockParam[] });
           const toolBlocks = res.content.filter((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
           if (toolBlocks.some((b) => REPLY_TOOLS.has(b.name))) collectText(res.content);
@@ -539,7 +614,7 @@ export class ChatbotService {
           for (const block of toolBlocks) {
             let result: unknown;
             try {
-              // Haiku a veces agrega en paralelo un escalar_a_asesor basura (motivo "prueba", resumen
+              // Algunos modelos agregan en paralelo un escalar_a_asesor basura (motivo "prueba", resumen
               // "PLACEHOLDER") junto a enviar_foto. Escalar de verdad es siempre una accion sola.
               if (block.name === 'escalar_a_asesor' && toolBlocks.length > 1) {
                 result = { ignorado: true, nota: 'No se escaló: escalar debe ser la única acción del turno. Si de verdad corresponde, hazlo solo.' };
@@ -556,18 +631,21 @@ export class ChatbotService {
           newTurns.push({ role: 'user', content: results });
           continue;
         }
-        if (res.stop_reason === 'end_turn' || res.stop_reason === 'stop_sequence') {
+        if (res.stopReason === 'end_turn') {
           newTurns.push({ role: 'assistant', content: res.content as Anthropic.ContentBlockParam[] });
           collectText(res.content);
           finalText = texts.join('\n\n');
           break;
         }
-        failure = `stop_${res.stop_reason}`;
+        failure = `stop_${res.rawStopReason}`;
         break;
       }
     } catch (e) {
       this.logger.error(`Error de la IA en conversación ${conversationId}: ${(e as Error).message}`);
-      failure = e instanceof Anthropic.APIError ? `error_ia_${e.status ?? 'red'}` : 'error_ia';
+      failure =
+        e instanceof Anthropic.APIError || e instanceof LlmHttpError
+          ? `error_ia_${e.status ?? 'red'}`
+          : 'error_ia';
     }
 
     // Control de precios: todo monto en $ debe salir de una herramienta (ver price-guard.ts). Si no, se le pide
@@ -579,25 +657,22 @@ export class ChatbotService {
         if (bad.length) {
           this.logger.warn(`Conversación ${conversationId}: precios sin respaldo ${bad.join(', ')}; se pide reescribir`);
           const flawed = newTurns.pop()!;
-          const res = await this.anthropic().messages.create({
-            model: cfg.model,
-            max_tokens: 4096,
-            system,
-            tools: TOOLS,
-            tool_choice: { type: 'none' },
-            messages: [...messages, ...newTurns, flawed, {
+          const res = await this.callLlm(
+            cfg,
+            systemPrompt,
+            [...messages, ...newTurns, flawed, {
               role: 'user',
               content: `[Revisión automática, no la escribió el cliente] Tu respuesta tiene precios que no salieron de ninguna herramienta: ${bad.map((b) => `${b}$`).join(', ')}. `
                 + 'Reescribe la respuesta COMPLETA para el cliente usando solo los precios exactos de los resultados (o cantidad × precio). No menciones esta revisión.',
             }],
-            output_config: { effort: cfg.effort as 'low' | 'medium' | 'high' },
-          });
+            'none',
+          );
           usage.input += res.usage.input_tokens;
           usage.output += res.usage.output_tokens;
           usage.cacheRead += res.usage.cache_read_input_tokens ?? 0;
           usage.cost += chatbotCostUsd(cfg.model, res.usage);
           const fixed = res.content.filter((b): b is Anthropic.TextBlock => b.type === 'text').map((b) => b.text).join('\n').trim();
-          if (res.stop_reason === 'end_turn' && fixed && !unverifiedPrices(fixed, known, quantities).length) {
+          if (res.stopReason === 'end_turn' && fixed && !unverifiedPrices(fixed, known, quantities).length) {
             newTurns.push({ role: 'assistant', content: res.content as Anthropic.ContentBlockParam[] });
             finalText = fixed;
           } else {

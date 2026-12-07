@@ -61,6 +61,9 @@ function normalizeSchedule(raw: AdvisorSchedule | null | undefined): AdvisorSche
 interface Config {
   enabled: boolean;
   apiKeyConfigured: boolean;
+  provider?: 'openrouter' | 'gemini' | 'anthropic';
+  requiredEnvVar?: string;
+  availableProviders?: { openrouter: boolean; gemini: boolean; anthropic: boolean };
   model: string;
   effort: string;
   botName: string;
@@ -178,7 +181,11 @@ export default function ChatbotConfigPage() {
     if (!cfg) return;
     setSaving(true);
     setMessage(null);
-    const { apiKeyConfigured, ...rest } = cfg;
+    const { apiKeyConfigured, provider, requiredEnvVar, availableProviders, ...rest } = cfg;
+    void apiKeyConfigured;
+    void provider;
+    void requiredEnvVar;
+    void availableProviders;
     const body: Record<string, unknown> = { ...rest, advisorSchedule: schedule };
     for (const f of TEXT_FIELDS) body[f.key] = (cfg[f.key] as string | null) ?? '';
     delete body.id;
@@ -200,6 +207,18 @@ export default function ChatbotConfigPage() {
   }
 
   if (!cfg) return <div className="flex justify-center py-20"><Loader2 className="animate-spin text-green-500" size={28} /></div>;
+
+  const selectedProvider: 'openrouter' | 'gemini' | 'anthropic' =
+    cfg.model.includes('/') ? 'openrouter' : cfg.model.startsWith('gemini-') ? 'gemini' : 'anthropic';
+  const selectedEnvVar =
+    selectedProvider === 'openrouter'
+      ? 'OPENROUTER_API_KEY'
+      : selectedProvider === 'gemini'
+        ? 'GEMINI_API_KEY'
+        : 'ANTHROPIC_API_KEY';
+  const selectedKeyConfigured = cfg.availableProviders
+    ? cfg.availableProviders[selectedProvider]
+    : cfg.apiKeyConfigured;
 
   return (
     <div className="max-w-5xl">
@@ -223,10 +242,10 @@ export default function ChatbotConfigPage() {
           {message.text}
         </div>
       )}
-      {!cfg.apiKeyConfigured && (
+      {!selectedKeyConfigured && (
         <div className="mb-4 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-300 text-sm flex items-start gap-2">
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-          Falta la API key de Anthropic en el servidor (variable ANTHROPIC_API_KEY del API). Sin ella el bot no responde aunque esté encendido.
+          Falta la API key para el modelo seleccionado en el servidor (variable <code className="mx-1 font-mono">{selectedEnvVar}</code> del API). Sin ella el bot no responde aunque esté encendido.
         </div>
       )}
 
@@ -250,8 +269,20 @@ export default function ChatbotConfigPage() {
             <div>
               <label className="block text-xs font-medium text-slate-400 mb-1">Modelo</label>
               <select value={cfg.model} onChange={(e) => set('model', e.target.value)} className="input-field !py-2 text-sm">
-                <option value="claude-haiku-5-5">Claude Haiku 5.5 (recomendado)</option>
-                <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (más caro)</option>
+                <optgroup label="OpenRouter (recomendado)">
+                  <option value="google/gemini-3.5-flash-lite">Gemini 3.5 Flash Lite · OpenRouter (recomendado)</option>
+                  <option value="google/gemini-3.8-flash">Gemini 3.8 Flash · OpenRouter (mayor calidad)</option>
+                  <option value="google/gemini-3.1-flash-lite">Gemini 3.1 Flash Lite · OpenRouter</option>
+                  <option value="google/gemini-2.5-flash-lite">Gemini 2.5 Flash Lite · OpenRouter (más económico)</option>
+                </optgroup>
+                <optgroup label="Google Gemini directo">
+                  <option value="gemini-2.5-flash">Gemini 2.5 Flash · Google directo</option>
+                  <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash Lite · Google directo</option>
+                </optgroup>
+                <optgroup label="Anthropic (Claude)">
+                  <option value="claude-haiku-5-5">Claude Haiku 5.5</option>
+                  <option value="claude-sonnet-5-5">Claude Sonnet 5.5 (más caro)</option>
+                </optgroup>
               </select>
             </div>
           </div>
