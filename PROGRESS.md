@@ -54,6 +54,12 @@
   - **API (`payroll-runs.controller.ts`, `payroll-runs.service.ts`, `payroll-pdf.service.ts`):** nuevos endpoints `GET /payroll-runs/summary` (JSON) y `GET /payroll-runs/summary/pdf` (PDF horizontal agrupado por departamento: formato matriz hasta 7 corridas y formato desglosado para >7 corridas).
   - **Web (`/payroll/runs` + `period-summary-report.tsx`):** pestaña **Reporte por fecha** con rango `Desde`/`Hasta` (mes actual por defecto en hora local del navegador + accesos rápidos *Mes actual* / *Mes anterior*), filtros de frecuencia, estado y buscador, KPIs resumen, matriz por corrida + columnas **Salario**, **Total HE** y **Total** con subtotales por departamento y total general, desglose expandible por empleado, **PDF** y exportación **Excel** (2 hojas: `Consolidado` y `Detalle por corrida`, importación dinámica de `xlsx`).
 
+- **Nuevo servidor dedicado `agrotrac` (`134.122.117.186`, marca blanca `mitrinity.com`):**
+  - Aprovisionado desde cero en Ubuntu 24.04 (4 GB RAM + 2 GB swap, UFW, PostgreSQL 16 `agrotrac_db`, Redis, Node 20, pnpm, PM2 `trinity-api`/`trinity-web`, Nginx + Let's Encrypt SSL automático, cron backup diario `/etc/cron.d/backup-agrotrac` retención 14 días).
+  - En vivo en `https://agrotrac.mitrinity.com` + `https://api.agrotrac.mitrinity.com` con `COMPANY_BRAND_NAME="AgroTrac"` y `COMPANY_SWITCHER=none`, 215 migraciones aplicadas, base inicial (`CompanyConfig`, `Warehouse`, `RolePermission`, `PaymentMethod`) y 3 usuarios `ADMIN` iniciales copiados desde la grande (`admin@trinity.com`, `fabipc.03@gmail.com`, `mafiah13@gmail.com`). Registrado en `CLAUDE.md`.
+- **Intervención directa en producción (2026-12-08, grande `trinity_db`):**
+  - Revertido y eliminado `REP-0446` (`cmxf5trtq07jpbiqu6eqodkqr`): restaurados stocks en `default-warehouse` de los 7 artículos de salida (`FER00008/09/10/11/13/78`, `FER12423`) y 7 de entrada (`CON26383..CON26389` de vuelta a `20`), restaurados costos/precios originales (`$5.1691` / `$10.29` / `$8.63`–`$9.23`) y limpiados los 14 `StockMovement` y 14 `ProductPriceLog` asociados.
+
 ## 🏷️ Marca blanca y selector de empresas escalable por grupo (2026-12-07, Sesión 201) — ⏳ PENDIENTE DEPLOY
 - **Selector de empresas multi-grupo del lado del servidor (`apps/web/src/lib/companies-server.ts` + `GET /api/tenant-info`):**
   - El listado de empresas del Grupo El Trébol ya **no viaja en el bundle JS del navegador** (`companies.ts` ahora solo expone tipos + caché `fetchTenantInfo()`).

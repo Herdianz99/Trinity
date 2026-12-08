@@ -77,6 +77,14 @@ ya es medianoche UTC, asi que todo lo de la noche cae en el dia siguiente (venta
 - Deploy propio (NO el deploy.sh del repo, ese reinicia la grande):
   `ssh root@134.209.164.59 "bash /opt/deploy-trinity-mayor.sh"`
 
+### Empresa AGROTRAC (`agrotrac`) — servidor dedicado independiente (marca blanca `mitrinity.com`)
+- Servidor dedicado: `134.122.117.186` (`root`, DigitalOcean NYC3, 4 GB RAM / 2 vCPU + 2 GB swap, Ubuntu 24.04)
+- Web `https://agrotrac.mitrinity.com` (:3000) · API `https://api.agrotrac.mitrinity.com` (:4000)
+- DB `agrotrac_db` (usuario `trinity`), clon `/opt/Trinity`, PM2 `trinity-api` / `trinity-web`, Nginx + Let's Encrypt automático
+- Marca blanca: `COMPANY_BRAND_NAME="AgroTrac"`, `COMPANY_SWITCHER=none` (sin referencias a El Trébol)
+- Respaldos diarios: `/root/backups/agrotrac_db-*.dump` (cron `/etc/cron.d/backup-agrotrac`, 3:00 AM Caracas, retención 14 días)
+- Deploy: `ssh root@134.122.117.186 "cd /opt/Trinity && git pull origin main && bash deploy.sh"`
+
 ### Servidor Chatwoot (Chatbot / canales Web, Instagram y WhatsApp)
 - Servidor dedicado: `159.203.109.57` (`root`, DigitalOcean NYC3, 4 GB RAM / 2 vCPU, Ubuntu 24.04)
 - URL: `https://chat.ferreteriaeltrebol.com` (Caddy HTTPS automático)
