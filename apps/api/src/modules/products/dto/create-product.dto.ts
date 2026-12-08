@@ -23,6 +23,12 @@ export class CreateProductDto {
   @IsString()
   otherCode?: string | null;
 
+  @ApiProperty({ required: false, nullable: true, description: 'Ubicacion fisica del producto en tienda o almacen' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  location?: string | null;
+
   @ApiProperty()
   @IsString()
   @MinLength(2)

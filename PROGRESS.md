@@ -44,6 +44,16 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 📍 Ubicación en productos + Reporte consolidado de nómina por fecha (2026-12-08, Sesión 202) — ⏳ PENDIENTE DEPLOY
+- **Campo `location` (Ubicación) en productos:**
+  - **BD (migración idempotente `20261208160000_product_location`, espejada en `deploy/fix-schema.sql`):** nueva columna `Product.location TEXT` (separada de `exhibitionLocation` de vitrina).
+  - **API (`apps/api/src/modules/products/`):** `CreateProductDto` / `UpdateProductDto` y `ProductsService` (`create` / `update`) aceptan y normalizan `location` (trim; vacío → `null`, máx. 200 caracteres).
+  - **Web:** visible y editable como **Ubicación** en la ficha del artículo (`/catalog/products/[code]`, incluyendo badge con ícono de ubicación en la cabecera cuando tiene valor), en `/catalog/products/new` y en `ProductFormModal`.
+- **Reporte consolidado de corridas de nómina por fecha en `/payroll/runs`:**
+  - **Motor puro + pruebas (`apps/api/src/modules/payroll/payroll-summary.ts` + `payroll-summary.check.ts`):** agrupa corridas por rango de fechas (`periodTo` date-only UTC, opcionalmente filtrable por frecuencia `WEEKLY`/`BIWEEKLY` y estado `DRAFT`/`CLOSED`), devolviendo por departamento y empleado lo cobrado en cada corrida más los acumulados de **Salario** (`salaryBs`), **Total HE** (`computePayrollLine().overtimeBs`) y **Total** (`grossBs`) con los mismos cálculos exactos de `/payroll-runs/:id/relation/pdf`.
+  - **API (`payroll-runs.controller.ts`, `payroll-runs.service.ts`, `payroll-pdf.service.ts`):** nuevos endpoints `GET /payroll-runs/summary` (JSON) y `GET /payroll-runs/summary/pdf` (PDF horizontal agrupado por departamento: formato matriz hasta 7 corridas y formato desglosado para >7 corridas).
+  - **Web (`/payroll/runs` + `period-summary-report.tsx`):** pestaña **Reporte por fecha** con rango `Desde`/`Hasta` (mes actual por defecto en hora local del navegador + accesos rápidos *Mes actual* / *Mes anterior*), filtros de frecuencia, estado y buscador, KPIs resumen, matriz por corrida + columnas **Salario**, **Total HE** y **Total** con subtotales por departamento y total general, desglose expandible por empleado, **PDF** y exportación **Excel** (2 hojas: `Consolidado` y `Detalle por corrida`, importación dinámica de `xlsx`).
+
 ## 🏷️ Marca blanca y selector de empresas escalable por grupo (2026-12-07, Sesión 201) — ⏳ PENDIENTE DEPLOY
 - **Selector de empresas multi-grupo del lado del servidor (`apps/web/src/lib/companies-server.ts` + `GET /api/tenant-info`):**
   - El listado de empresas del Grupo El Trébol ya **no viaja en el bundle JS del navegador** (`companies.ts` ahora solo expone tipos + caché `fetchTenantInfo()`).

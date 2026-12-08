@@ -99,6 +99,10 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 202 (2026-12-08) — Ubicación en productos y reporte consolidado de nómina por fecha
+- **Ubicación en productos:** columna `Product.location` (migración `20261208160000_product_location` + `deploy/fix-schema.sql`), soporte en `CreateProductDto`/`ProductsService`, badge de ubicación en cabecera y campo editable **Ubicación** en ficha del artículo (`/catalog/products/[code]`), creación (`/catalog/products/new`) y `ProductFormModal`.
+- **Reporte consolidado de corridas de nómina (`/payroll/runs`):** motor puro `payroll-summary.ts` (+ `payroll-summary.check.ts`), endpoints `GET /payroll-runs/summary` y `GET /payroll-runs/summary/pdf` con los mismos cálculos de `/relation/pdf` (`Salario`, `Total HE`, `Total`) por corrida y acumulados por empleado/departamento; nueva pestaña **Reporte por fecha** en `/payroll/runs` (`period-summary-report.tsx`) con filtro por fecha, presets de mes, tabla matriz expandible, PDF y exportación Excel.
+
 #### Sesión 201 (2026-12-07) — Marca blanca y selector de empresas escalable por grupo
 - **Selector multi-grupo server-side (`companies-server.ts` + `GET /api/tenant-info`):** resuelve en runtime (sin rebuild ni fugas en el bundle cliente) las empresas del grupo por `Host` o variables `COMPANY_SWITCHER` / `COMPANY_SWITCHER_JSON` / `COMPANY_BRAND_NAME`. Las 7 empresas actuales de El Trébol siguen funcionando sin tocar sus `.env`; cualquier dominio no registrado o cliente externo con 1 sola empresa oculta `CompanySwitcher` en `/login` y `sidebar.tsx`, y al añadir 2+ empresas en `COMPANY_SWITCHER` muestra solo las suyas.
 - **Limpieza white-label:** `layout.tsx`/`manifest.ts` (`Trinity ERP` / `NEXT_PUBLIC_APP_NAME`), `/mi-perfil` (reglamento interno condicional vía `COMPANY_RULES_PDF_URL`), `/sales/invoices/[id]` ("Reporte Zelle" condicional vía `ZELLE_REPORT_COMPANY_*`), `/totem` (`Clover · {brandName}`), `/chatbot/config` (placeholders neutros) y `products-catalog-photos-report.service.ts` (`CATALOG_SOCIAL_HANDLE` o nombre de la empresa). Sin migraciones.

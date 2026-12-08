@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { ClipboardList, Plus, X, Loader2, Trash2, ChevronRight } from 'lucide-react';
+import { ClipboardList, Plus, X, Loader2, Trash2, ChevronRight, BarChart3 } from 'lucide-react';
 import MoneyInput from '@/components/money-input';
+import PeriodSummaryReport from './period-summary-report';
 
 interface PayrollRun {
   id: string;
@@ -25,6 +26,7 @@ const fmtDate = (s: string) => new Date(s).toLocaleDateString('es-VE', { timeZon
 
 export default function PayrollRunsPage() {
   const router = useRouter();
+  const [activeTab, setActiveTab] = useState<'runs' | 'report'>('runs');
   const [runs, setRuns] = useState<PayrollRun[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -97,11 +99,52 @@ export default function PayrollRunsPage() {
             <p className="text-sm text-slate-400">Cálculo de nómina por período</p>
           </div>
         </div>
-        <button onClick={openCreate} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
-          <Plus size={18} /> Nueva corrida
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setActiveTab(activeTab === 'report' ? 'runs' : 'report')}
+            className={`px-3.5 py-2 rounded-lg text-sm font-medium border transition-colors flex items-center gap-2 ${
+              activeTab === 'report'
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+            }`}
+          >
+            <BarChart3 size={16} /> Reporte por fecha
+          </button>
+          <button onClick={openCreate} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition-colors flex items-center gap-2">
+            <Plus size={18} /> Nueva corrida
+          </button>
+        </div>
+      </div>
+
+      {/* Pestañas: Corridas | Reporte por fecha */}
+      <div className="flex items-center gap-1 border-b border-slate-700/60 mb-5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('runs')}
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'runs'
+              ? 'border-green-500 text-white'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <ClipboardList size={15} /> Corridas ({runs.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('report')}
+          className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
+            activeTab === 'report'
+              ? 'border-green-500 text-white'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <BarChart3 size={15} /> Reporte por fecha
         </button>
       </div>
 
+      {activeTab === 'report' ? (
+        <PeriodSummaryReport />
+      ) : (
       <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full">
@@ -144,6 +187,7 @@ export default function PayrollRunsPage() {
           </table>
         </div>
       </div>
+      )}
 
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">

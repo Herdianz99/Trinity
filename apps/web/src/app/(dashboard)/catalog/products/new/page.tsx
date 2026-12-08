@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Package, Loader2 } from 'lucide-react';
+import { ArrowLeft, Package, Loader2, MapPin } from 'lucide-react';
 import Toggle from '@/components/toggle';
 import ProductNameSuggest from '@/components/product-name-suggest';
 
@@ -19,7 +19,7 @@ const IVA_OPTIONS = [
 const IVA_MULTIPLIERS: Record<string, number> = { EXEMPT: 1, REDUCED: 1.08, GENERAL: 1.16, SPECIAL: 1.31 };
 
 const defaultForm = {
-  code: '', barcode: '', supplierRef: '', otherCode: '', name: '', description: '',
+  code: '', barcode: '', supplierRef: '', otherCode: '', location: '', name: '', description: '',
   categoryId: '', brandId: '', supplierId: '',
   purchaseUnit: 'UNIT', saleUnit: 'UNIT', conversionFactor: 1,
   costUsd: '0', bregaApplies: true, gananciaPct: '0', gananciaMayorPct: '0',
@@ -91,6 +91,7 @@ export default function NewProductPage() {
         barcode: form.barcode || undefined,
         supplierRef: form.supplierRef || undefined,
         otherCode: form.otherCode || undefined,
+        location: form.location.trim() || undefined,
         description: form.description || undefined,
         categoryId: form.categoryId || undefined,
         brandId: form.brandId || undefined,
@@ -218,6 +219,19 @@ export default function NewProductPage() {
                 onPickTemplate={applyTemplate}
                 className="input-field !py-2 text-sm"
                 required
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-400 mb-1 flex items-center gap-1">
+                <MapPin size={12} className="text-emerald-400" /> Ubicacion
+              </label>
+              <input
+                type="text"
+                value={form.location}
+                onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
+                placeholder="Ej: Pasillo 3, Estante B, Nivel 2"
+                maxLength={200}
+                className="input-field !py-2 text-sm"
               />
             </div>
             <div>

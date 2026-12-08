@@ -35,6 +35,27 @@ export class PayrollRunsController {
     return this.service.findAll(query);
   }
 
+  // Reporte consolidado por rango de fechas (debe ir ANTES de @Get(':id')).
+  @Get('summary')
+  summary(@Query() query: { from?: string; to?: string; type?: string; status?: string }) {
+    return this.service.getSummary(query);
+  }
+
+  @Get('summary/pdf')
+  async summaryPdf(
+    @Query() query: { from?: string; to?: string; type?: string; status?: string },
+    @Res() res: Response,
+  ) {
+    const data = await this.service.getSummary(query);
+    const buffer = await this.pdf.generatePeriodSummary(data);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="relacion-nomina-${data.from}_a_${data.to}.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
   @Get(':id')
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);

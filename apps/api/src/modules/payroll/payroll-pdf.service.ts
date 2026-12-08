@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as PDFDocument from 'pdfkit';
 import { computePayrollLine, buildEngineParams, DEFAULT_PAYROLL_PARAM, PayrollParams } from './payroll-calc';
+import { PayrollRunsSummary } from './payroll-summary';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const fmt = (n: number) => (n ?? 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -292,6 +293,240 @@ export class PayrollPdfService {
       doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#000');
       doc.text(`TOTAL GENERAL (${run.lines.length})`, L, y, { width: empW - 4 });
       numCells(g, y);
+
+      doc.end();
+    });
+  }
+
+  // ------- Relación consolidada por rango de fechas (todas las corridas del período) -------
+
+  async generatePeriodSummary(
+    data: PayrollRunsSummary & { from: string; to: string; type: string; status: string },
+  ): Promise<Buffer> {
+    const company = await this.company();
+    const fmtShortDate = (iso: string) => {
+      const d = new Date(iso);
+      const dd = String(d.getUTCDate()).padStart(2, '0');
+      const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+      return `${dd}/${mm}`;
+    };
+    const fmtYmd = (ymd: string) => {
+      const [y, m, d] = ymd.split('-');
+      return `${d}/${m}/${y}`;
+    };
+    const statusLabel = data.status === 'CLOSED' ? 'Cerradas' : data.status === 'DRAFT' ? 'Borrador' : 'Todas';
+    const typeLabel = data.type === 'WEEKLY' ? 'Semanal' : data.type === 'BIWEEKLY' ? 'Quincenal' : 'Todas';
+
+    return new Promise((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'LETTER', layout: 'landscape', margin: 36 });
+      const buffers: Buffer[] = [];
+      doc.on('data', (c: Buffer) => buffers.push(c));
+      doc.on('end', () => resolve(Buffer.concat(buffers)));
+      doc.on('error', reject);
+
+      const L = 36;
+      const W = doc.page.width - 72; // 720
+      const pageH = doc.page.height;
+      const colEnd = L + W;
+
+      const drawHeader = (y: number): number => {
+        doc.fontSize(12).font('Helvetica-Bold').fillColor('#000').text(company.name, L, y, { width: W, align: 'center' });
+        y += 15;
+        doc.fontSize(10).font('Helvetica-Bold').text('RELACION CONSOLIDADA DE NOMINA', L, y, { width: W, align: 'center' });
+        y += 14;
+        doc.fontSize(8).font('Helvetica').fillColor('#333');
+        doc.text(
+          `Periodo ${fmtYmd(data.from)} - ${fmtYmd(data.to)}  ·  ${data.runs.length} corrida(s)  ·  Frecuencia: ${typeLabel}  ·  Estado: ${statusLabel}  ·  Montos en Bs`,
+          L,
+          y,
+          { width: W, align: 'center' },
+        );
+        return y + 16;
+      };
+
+      let y = drawHeader(38);
+
+      if (data.runs.length === 0 || data.departments.length === 0) {
+        doc.fontSize(9.5).font('Helvetica').fillColor('#555').text(
+          'No se encontraron corridas de nomina con empleados en el rango de fechas seleccionado.',
+          L,
+          y + 20,
+          { width: W, align: 'center' },
+        );
+        doc.end();
+        return;
+      }
+
+      const runs = data.runs;
+
+      if (runs.length <= 7) {
+        // Layout matriz: Empleado | Corrida 1 ... Corrida N | Salario | Total HE | Total
+        const salW = 68;
+        const heW = 62;
+        const totW = 72;
+        const fixedRight = salW + heW + totW;
+        const runW = Math.min(72, Math.floor((W - 165 - fixedRight) / runs.length));
+        const empW = W - fixedRight - runW * runs.length;
+
+        const runXs: number[] = [];
+        let acc = L + empW;
+        for (let i = 0; i < runs.length; i++) {
+          runXs.push(acc);
+          acc += runW;
+        }
+        const salX = acc;
+        const heX = salX + salW;
+        const totX = heX + heW;
+        const bodyFontSize = runs.length >= 6 ? 7 : 7.5;
+
+        const drawTableHead = (yy: number): number => {
+          doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#000');
+          doc.text('Empleado', L, yy + 4, { width: empW - 4 });
+          runs.forEach((r, i) => {
+            doc.fontSize(7).font('Helvetica-Bold').fillColor('#000')
+              .text(r.number || `C${i + 1}`, runXs[i], yy, { width: runW, align: 'right' });
+            doc.fontSize(6).font('Helvetica').fillColor('#555')
+              .text(`${fmtShortDate(r.periodFrom)}-${fmtShortDate(r.periodTo)}`, runXs[i], yy + 9, { width: runW, align: 'right' });
+          });
+          doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#000');
+          doc.text('Salario', salX, yy + 4, { width: salW, align: 'right' });
+          doc.text('Total HE', heX, yy + 4, { width: heW, align: 'right' });
+          doc.text('Total', totX, yy + 4, { width: totW, align: 'right' });
+          yy += 19;
+          doc.moveTo(L, yy).lineTo(colEnd, yy).stroke('#999');
+          return yy + 4;
+        };
+
+        const drawNumericRow = (
+          perRun: Record<string, { totalBs: number }>,
+          salaryBs: number,
+          overtimeBs: number,
+          totalBs: number,
+          yy: number,
+          bold = false,
+        ) => {
+          doc.fontSize(bodyFontSize).font(bold ? 'Helvetica-Bold' : 'Helvetica');
+          runs.forEach((r, i) => {
+            const cell = perRun[r.id];
+            doc.text(cell ? fmt(cell.totalBs) : '—', runXs[i], yy, { width: runW, align: 'right' });
+          });
+          doc.text(fmt(salaryBs), salX, yy, { width: salW, align: 'right' });
+          doc.text(fmt(overtimeBs), heX, yy, { width: heW, align: 'right' });
+          doc.font('Helvetica-Bold').text(fmt(totalBs), totX, yy, { width: totW, align: 'right' });
+        };
+
+        y = drawTableHead(y);
+
+        for (const group of data.departments) {
+          if (y > pageH - 72) { doc.addPage(); y = drawTableHead(38); }
+          doc.fontSize(8).font('Helvetica-Bold').fillColor('#1a4d2e').text(group.department.toUpperCase(), L, y);
+          y += 12;
+
+          for (const emp of group.employees) {
+            if (y > pageH - 58) { doc.addPage(); y = drawTableHead(38); }
+            doc.fontSize(bodyFontSize).font('Helvetica').fillColor('#000');
+            doc.text(`${emp.employeeCode} ${emp.employeeName}`.trim(), L, y, {
+              width: empW - 4,
+              ellipsis: true,
+              lineBreak: false,
+            });
+            drawNumericRow(emp.perRun, emp.salaryBs, emp.overtimeBs, emp.totalBs, y, false);
+            y += 11.5;
+          }
+
+          // Subtotal departamento
+          doc.moveTo(runXs[0], y).lineTo(colEnd, y).stroke('#ccc');
+          y += 2;
+          doc.fontSize(bodyFontSize).font('Helvetica-Bold').fillColor('#333');
+          doc.text(`Subtotal ${group.department} (${group.employees.length})`, L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
+          drawNumericRow(group.subtotal.perRun, group.subtotal.salaryBs, group.subtotal.overtimeBs, group.subtotal.totalBs, y, true);
+          y += 16;
+        }
+
+        // Total general
+        if (y > pageH - 50) { doc.addPage(); y = 38; }
+        doc.moveTo(L, y).lineTo(colEnd, y).stroke('#000');
+        y += 4;
+        doc.fontSize(8).font('Helvetica-Bold').fillColor('#000');
+        doc.text(`TOTAL GENERAL (${data.grandTotal.employeeCount})`, L, y, { width: empW - 4 });
+        drawNumericRow(data.grandTotal.perRun, data.grandTotal.salaryBs, data.grandTotal.overtimeBs, data.grandTotal.totalBs, y, true);
+      } else {
+        // Layout desglosado cuando hay > 7 corridas (evita solapamiento de columnas)
+        const periodW = 140;
+        const salW = 100;
+        const heW = 90;
+        const totW = 105;
+        const empW = W - periodW - salW - heW - totW;
+        const periodX = L + empW;
+        const salX = periodX + periodW;
+        const heX = salX + salW;
+        const totX = heX + heW;
+        const runById = new Map(runs.map((r) => [r.id, r]));
+
+        const drawTableHead = (yy: number): number => {
+          doc.fontSize(8).font('Helvetica-Bold').fillColor('#000');
+          doc.text('Empleado / Corrida', L, yy, { width: empW - 4 });
+          doc.text('Periodo', periodX, yy, { width: periodW });
+          doc.text('Salario', salX, yy, { width: salW, align: 'right' });
+          doc.text('Total HE', heX, yy, { width: heW, align: 'right' });
+          doc.text('Total', totX, yy, { width: totW, align: 'right' });
+          yy += 12;
+          doc.moveTo(L, yy).lineTo(colEnd, yy).stroke('#999');
+          return yy + 4;
+        };
+
+        y = drawTableHead(y);
+
+        for (const group of data.departments) {
+          if (y > pageH - 72) { doc.addPage(); y = drawTableHead(38); }
+          doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#1a4d2e').text(group.department.toUpperCase(), L, y);
+          y += 13;
+
+          for (const emp of group.employees) {
+            if (y > pageH - 64) { doc.addPage(); y = drawTableHead(38); }
+            doc.fontSize(8).font('Helvetica-Bold').fillColor('#000');
+            doc.text(`${emp.employeeCode} ${emp.employeeName}`.trim(), L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
+            doc.text(`${Object.keys(emp.perRun).length} corrida(s)`, periodX, y, { width: periodW });
+            doc.text(fmt(emp.salaryBs), salX, y, { width: salW, align: 'right' });
+            doc.text(fmt(emp.overtimeBs), heX, y, { width: heW, align: 'right' });
+            doc.text(fmt(emp.totalBs), totX, y, { width: totW, align: 'right' });
+            y += 11.5;
+
+            doc.fontSize(7.2).font('Helvetica').fillColor('#444');
+            for (const r of runs) {
+              const cell = emp.perRun[r.id];
+              if (!cell) continue;
+              if (y > pageH - 52) { doc.addPage(); y = drawTableHead(38); }
+              const runMeta = runById.get(r.id)!;
+              doc.text(`    ${runMeta.number || r.id} (${TYPE_LABEL[runMeta.type] || runMeta.type})`, L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
+              doc.text(`${fmtDate(new Date(runMeta.periodFrom))} - ${fmtDate(new Date(runMeta.periodTo))}`, periodX, y, { width: periodW });
+              doc.text(fmt(cell.salaryBs), salX, y, { width: salW, align: 'right' });
+              doc.text(fmt(cell.overtimeBs), heX, y, { width: heW, align: 'right' });
+              doc.text(fmt(cell.totalBs), totX, y, { width: totW, align: 'right' });
+              y += 10.5;
+            }
+            y += 3;
+          }
+
+          doc.moveTo(salX, y).lineTo(colEnd, y).stroke('#ccc');
+          y += 2;
+          doc.fontSize(8).font('Helvetica-Bold').fillColor('#333');
+          doc.text(`Subtotal ${group.department} (${group.employees.length})`, L, y, { width: empW + periodW - 4 });
+          doc.text(fmt(group.subtotal.salaryBs), salX, y, { width: salW, align: 'right' });
+          doc.text(fmt(group.subtotal.overtimeBs), heX, y, { width: heW, align: 'right' });
+          doc.text(fmt(group.subtotal.totalBs), totX, y, { width: totW, align: 'right' });
+          y += 16;
+        }
+
+        if (y > pageH - 50) { doc.addPage(); y = 38; }
+        doc.moveTo(L, y).lineTo(colEnd, y).stroke('#000');
+        y += 4;
+        doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#000');
+        doc.text(`TOTAL GENERAL (${data.grandTotal.employeeCount})`, L, y, { width: empW + periodW - 4 });
+        doc.text(fmt(data.grandTotal.salaryBs), salX, y, { width: salW, align: 'right' });
+        doc.text(fmt(data.grandTotal.overtimeBs), heX, y, { width: heW, align: 'right' });
+        doc.text(fmt(data.grandTotal.totalBs), totX, y, { width: totW, align: 'right' });
+      }
 
       doc.end();
     });

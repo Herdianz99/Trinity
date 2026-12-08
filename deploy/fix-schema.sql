@@ -3525,3 +3525,6 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 -- ===== Chatbot: modelo por defecto OpenRouter Claude Haiku 5.5 (20261207180000_chatbot_default_openrouter) =====
 ALTER TABLE "ChatbotConfig" ALTER COLUMN "model" SET DEFAULT 'anthropic/claude-haiku-5.5';
+
+-- ===== Ubicacion fisica del producto (20261208160000_product_location) =====
+ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "location" TEXT;

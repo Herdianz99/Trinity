@@ -10,6 +10,7 @@ import { UpdatePayrollLinesDto } from './dto/update-payroll-lines.dto';
 import { UpdatePayrollRunDto } from './dto/update-payroll-run.dto';
 import { SendReceiptsDto } from './dto/send-receipts.dto';
 import { PayrollPdfService } from './payroll-pdf.service';
+import { buildPayrollRunsSummary } from './payroll-summary';
 import { PAYROLL_RUN_EXCLUDED_STATUSES } from './employee-status';
 import { MailService } from '../mail/mail.service';
 
@@ -143,6 +144,65 @@ export class PayrollRunsService {
       orderBy: { createdAt: 'desc' },
       include: { _count: { select: { lines: true } } },
     });
+  }
+
+  /**
+   * Reporte consolidado de corridas por rango de fechas (filtra por periodTo, campo date-only UTC).
+   * Calcula por empleado lo cobrado en cada corrida + acumulados de Salario, Total HE y Total
+   * usando los mismos cálculos que `/payroll-runs/:id/relation/pdf`.
+   */
+  async getSummary(query: { from?: string; to?: string; type?: string; status?: string }) {
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    const from = (query.from || '').trim();
+    const to = (query.to || '').trim();
+    if (!dateRe.test(from) || !dateRe.test(to)) {
+      throw new BadRequestException('Indique un rango de fechas válido (from y to en formato YYYY-MM-DD)');
+    }
+    if (to < from) {
+      throw new BadRequestException('La fecha final no puede ser anterior a la inicial');
+    }
+
+    const fromDate = new Date(`${from}T00:00:00.000Z`);
+    const toDate = new Date(`${to}T23:59:59.999Z`);
+    const type = query.type === 'WEEKLY' || query.type === 'BIWEEKLY' ? query.type : undefined;
+    const status = query.status === 'DRAFT' || query.status === 'CLOSED' ? query.status : undefined;
+
+    const [runs, paramRow] = await Promise.all([
+      this.prisma.payrollRun.findMany({
+        where: {
+          periodTo: { gte: fromDate, lte: toDate },
+          ...(type ? { type } : {}),
+          ...(status ? { status } : {}),
+        },
+        orderBy: [{ periodFrom: 'asc' }, { periodTo: 'asc' }, { number: 'asc' }],
+        include: {
+          lines: {
+            include: {
+              employee: {
+                include: {
+                  customer: { select: { name: true } },
+                  department: { select: { name: true } },
+                  position: { select: { name: true } },
+                },
+              },
+            },
+            orderBy: [{ employee: { code: 'asc' } }],
+          },
+        },
+      }),
+      this.prisma.payrollParam.findUnique({ where: { id: 'singleton' } }),
+    ]);
+
+    const param = paramRow ?? DEFAULT_PAYROLL_PARAM;
+    const summary = buildPayrollRunsSummary(runs, param);
+
+    return {
+      from,
+      to,
+      type: type ?? 'ALL',
+      status: status ?? 'ALL',
+      ...summary,
+    };
   }
 
   async findOne(id: string) {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { X, Package, Loader2 } from 'lucide-react';
+import { X, Package, Loader2, MapPin } from 'lucide-react';
 import Toggle from '@/components/toggle';
 import ProductNameSuggest from '@/components/product-name-suggest';
 import DeactivateProductModal from '@/components/deactivate-product-modal';
@@ -19,7 +19,7 @@ const IVA_OPTIONS = [
 const IVA_MULTIPLIERS: Record<string, number> = { EXEMPT: 1, REDUCED: 1.08, GENERAL: 1.16, SPECIAL: 1.31 };
 
 const defaultForm = {
-  code: '', barcode: '', supplierRef: '', otherCode: '', name: '', description: '',
+  code: '', barcode: '', supplierRef: '', otherCode: '', location: '', name: '', description: '',
   categoryId: '', brandId: '', supplierId: '',
   purchaseUnit: 'UNIT', saleUnit: 'UNIT', conversionFactor: 1,
   costUsd: '0', manualCost: false, bregaApplies: true,
@@ -138,6 +138,7 @@ export default function ProductFormModal({ open, mode, productId, defaultSupplie
           setForm({
             code: p.code || '', barcode: p.barcode || '', supplierRef: p.supplierRef || '',
             otherCode: p.otherCode || '',
+            location: p.location || '',
             name: p.name || '', description: p.description || '',
             categoryId: p.categoryId || '', brandId: p.brandId || '', supplierId: p.supplierId || '',
             purchaseUnit: p.purchaseUnit || 'UNIT', saleUnit: p.saleUnit || 'UNIT',
@@ -271,6 +272,7 @@ export default function ProductFormModal({ open, mode, productId, defaultSupplie
         barcode: (form.barcode || '').trim() || null,
         supplierRef: form.supplierRef || undefined,
         otherCode: form.otherCode || undefined,
+        location: (form.location || '').trim() || null,
         description: form.description || undefined,
         categoryId: form.categoryId || undefined,
         brandId: form.brandId || undefined,
@@ -401,6 +403,19 @@ export default function ProductFormModal({ open, mode, productId, defaultSupplie
                     enabled={mode === 'create'}
                     className="input-field !py-2 text-sm"
                     required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1 flex items-center gap-1">
+                    <MapPin size={12} className="text-emerald-400" /> Ubicacion
+                  </label>
+                  <input
+                    type="text"
+                    value={form.location}
+                    onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
+                    placeholder="Ej: Pasillo 3, Estante B, Nivel 2"
+                    maxLength={200}
+                    className="input-field !py-2 text-sm"
                   />
                 </div>
                 <div>

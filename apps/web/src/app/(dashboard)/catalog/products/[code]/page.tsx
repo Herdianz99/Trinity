@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft, Package, Save, Loader2, AlertTriangle,
   ChevronLeft, ChevronRight, ExternalLink, LogOut,
-  Image as ImageIcon, X,
+  Image as ImageIcon, X, MapPin,
 } from 'lucide-react';
 import Toggle from '@/components/toggle';
 import DeactivateProductModal, { formatDeactivation, formatSaleBlock } from '@/components/deactivate-product-modal';
@@ -20,6 +20,7 @@ interface Product {
   barcode: string | null;
   supplierRef: string | null;
   otherCode: string | null;
+  location: string | null;
   name: string;
   searchKeywords?: string; // sinonimos de busqueda activos (solo lectura)
   description: string | null;
@@ -199,6 +200,7 @@ export default function ProductDetailPage() {
         barcode: data.barcode || '',
         supplierRef: data.supplierRef || '',
         otherCode: data.otherCode || '',
+        location: data.location || '',
         description: data.description || '',
         categoryId: data.categoryId || '',
         brandId: data.brandId || '',
@@ -380,6 +382,7 @@ export default function ProductDetailPage() {
         // lo dejaba como estaba (decia "guardado" pero la ref./marca seguian ahi).
         supplierRef: (form.supplierRef || '').trim() || null,
         otherCode: (form.otherCode || '').trim() || null,
+        location: (form.location || '').trim() || null,
         description: (form.description || '').trim() || null,
         categoryId: form.categoryId || null,
         brandId: form.brandId || null,
@@ -661,9 +664,14 @@ export default function ProductDetailPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-white">{product.name}</h1>
-            <p className="text-slate-400 text-sm">
+            <p className="text-slate-400 text-sm flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="font-mono text-green-400">{product.code}</span>
-              {product.barcode && <span className="ml-2 text-slate-500">| {product.barcode}</span>}
+              {product.barcode && <span className="text-slate-500">| {product.barcode}</span>}
+              {product.location && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs font-medium">
+                  <MapPin size={12} /> {product.location}
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -767,6 +775,19 @@ export default function ProductDetailPage() {
                       {' '}<a href="/catalog/synonyms" className="underline hover:text-slate-300">(sinonimos)</a>
                     </p>
                   )}
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1 flex items-center gap-1">
+                    <MapPin size={12} className="text-emerald-400" /> Ubicacion
+                  </label>
+                  <input
+                    type="text"
+                    value={form.location || ''}
+                    onChange={e => setForm((f: any) => ({ ...f, location: e.target.value }))}
+                    placeholder="Ej: Pasillo 3, Estante B, Nivel 2"
+                    maxLength={200}
+                    className="input-field !py-2 text-sm"
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-400 mb-1">Descripcion</label>

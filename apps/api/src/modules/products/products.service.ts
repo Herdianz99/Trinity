@@ -200,6 +200,7 @@ export class ProductsService {
     const created = await this.prisma.product.create({
       data: {
         ...dto,
+        location: dto.location !== undefined ? (dto.location || '').trim() || null : null,
         code,
         gananciaPct,
         gananciaMayorPct,
@@ -700,6 +701,9 @@ export class ProductsService {
     // chocar a un segundo producto "sin codigo" contra el "" ya existente. null permite N sin codigo.
     if (updateData.barcode !== undefined) {
       updateData.barcode = (updateData.barcode || '').trim() || null;
+    }
+    if (updateData.location !== undefined) {
+      updateData.location = (updateData.location || '').trim() || null;
     }
 
     let priceDetal: number;

@@ -616,6 +616,7 @@ model Product {
   barcode               String?                    @unique
   supplierRef           String?
   otherCode             String? // "Otro codigo" — codigo alterno, sin uso funcional aun
+  location              String? // Ubicacion fisica del articulo en tienda/almacen (ej: Pasillo 3, Estante B)
   name                  String
   description           String?
   categoryId            String?
