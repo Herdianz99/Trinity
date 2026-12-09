@@ -56,6 +56,9 @@
   - Cuentas por cobrar (`/receivables`): checkbox **Cruces / Servicios** (mutuamente excluyente con *Solo empleados* y *Clientes reales*; aplicado también a PDF, PDF por vendedor y Excel) y tooltip actualizado en *Clientes reales*.
   - Recordatorios (`/receivables/recordatorios`): nueva pestaña/filtro **Cruces / Servicios** con su contador, separando estos clientes de la pestaña **Clientes** (prioridad excluyente: *Empleados* > *Empresas del grupo* > *Cruces / Servicios* > *Clientes*).
 - **Verificado en local:** `prisma generate` (v5.22.0), `tsc --noEmit` (API + Web) y `nest build` con 0 errores.
+- **Conciliación Cashea BNC `***8547` (19-11-2026 al 07-12-2026, Modo 1 con `--tolerar-fecha-banco 1 --ajustar-al-saldo`, 2026-12-09):**
+  - **`total` (`total_db`):** **19 recibos `DRAFT`** creados (`RCB-0498` al `RCB-0516`, fechas `2026-11-18` a `2026-12-07`, 106 CxC, **\$2.988,82**, creador Diego Hernandez; incluye 5 pagos del `18/11` liquidados en BNC el `19/11` con tasa exacta `916,6477` y 22 cuotas finales ajustadas por redondeo \$0,63 total) + 4 incidencias (`YA_PAGADO_EN_SISTEMA`). Reporte en `reportes-cashea/incidencias-cashea-total-APLICADO-2026-11-19_a_2026-12-07.xlsx`.
+  - **`totalturen` (`totalturen_db`):** **11 recibos `DRAFT`** creados (`RCB-0201` al `RCB-0211`, fechas `2026-11-19` a `2026-12-06`, 22 CxC, **\$536,44**, creador Diego Hernandez; incluye 7 cuotas finales ajustadas por redondeo \$0,17 total) + 1 incidencia (`YA_PAGADO_EN_SISTEMA`). Reporte en `reportes-cashea/incidencias-cashea-totalturen-APLICADO-2026-11-19_a_2026-12-07.xlsx`.
 
 ## 📍 Ubicación en productos + Reporte consolidado de nómina por fecha (2026-12-08, Sesión 202) — ⏳ PENDIENTE DEPLOY
 - **Campo `location` (Ubicación) en productos:**
