@@ -308,11 +308,19 @@ export class ReceivablesService {
     if (query.employeeOnly) {
       where.customer = { ...(where.customer || {}), isEmployee: true };
     }
+    if (query.crucesServiciosOnly) {
+      where.customer = { ...(where.customer || {}), isCrucesServicios: true };
+    }
     if (query.realCustomers) {
-      // Clientes reales: excluye empresas del grupo y empleados (por flags del cliente) y las
-      // plataformas de financiamiento (por tipo). Requiere que exista el cliente (una CxC de
-      // plataforma sin cliente queda fuera por el filtro de relacion).
-      where.customer = { ...(where.customer || {}), isGroupCompany: false, isEmployee: false };
+      // Clientes reales: excluye empresas del grupo, empleados y cruces/servicios (por flags del
+      // cliente) y las plataformas de financiamiento (por tipo). Requiere que exista el cliente
+      // (una CxC de plataforma sin cliente queda fuera por el filtro de relacion).
+      where.customer = {
+        ...(where.customer || {}),
+        isGroupCompany: false,
+        isEmployee: false,
+        isCrucesServicios: false,
+      };
       if (!where.type) where.type = { not: 'FINANCING_PLATFORM' };
     }
     return where;
@@ -462,7 +470,7 @@ export class ReceivablesService {
         paidAmountUsd: true,
         dueDate: true,
         invoice: { select: { number: true } },
-        customer: { select: { id: true, name: true, phone: true, documentType: true, rif: true, isEmployee: true, isGroupCompany: true, lastReminderAt: true, reminderNote: true } },
+        customer: { select: { id: true, name: true, phone: true, documentType: true, rif: true, isEmployee: true, isGroupCompany: true, isCrucesServicios: true, lastReminderAt: true, reminderNote: true } },
       },
       orderBy: { dueDate: 'asc' },
     });
@@ -472,7 +480,7 @@ export class ReceivablesService {
     type Group = {
       customerId: string; name: string; phone: string | null;
       documentType: string | null; rif: string | null;
-      isEmployee: boolean; isGroupCompany: boolean;
+      isEmployee: boolean; isGroupCompany: boolean; isCrucesServicios: boolean;
       lastReminderAt: Date | null; reminderNote: string | null;
       count: number; totalUsd: number;
       upcomingCount: number; upcomingTotalUsd: number;
@@ -490,7 +498,7 @@ export class ReceivablesService {
         g = {
           customerId: c.id, name: c.name, phone: c.phone ?? null,
           documentType: c.documentType ?? null, rif: c.rif ?? null,
-          isEmployee: !!c.isEmployee, isGroupCompany: !!c.isGroupCompany,
+          isEmployee: !!c.isEmployee, isGroupCompany: !!c.isGroupCompany, isCrucesServicios: !!c.isCrucesServicios,
           lastReminderAt: (c as any).lastReminderAt ?? null, reminderNote: (c as any).reminderNote ?? null,
           count: 0, totalUsd: 0, upcomingCount: 0, upcomingTotalUsd: 0,
           items: [], upcoming: [],

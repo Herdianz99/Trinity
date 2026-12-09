@@ -63,6 +63,11 @@ export class CreateCustomerDto {
   @IsBoolean()
   isEmployee?: boolean;
 
+  @ApiProperty({ default: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isCrucesServicios?: boolean;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()

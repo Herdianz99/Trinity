@@ -99,6 +99,11 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 203 (2026-12-09) — Clientes "Cruces / Servicios" en maestro de clientes, CxC y Recordatorios
+- **BD (migración `20261209153000_customer_cruces_servicios` + `deploy/fix-schema.sql`):** columna `Customer.isCrucesServicios BOOLEAN NOT NULL DEFAULT false`.
+- **API (`customers` + `receivables`):** `CreateCustomerDto`/`UpdateCustomerDto` aceptan `isCrucesServicios`; `QueryReceivablesDto` + `ReceivablesService.buildWhere()` agregan `crucesServiciosOnly` y excluyen `isCrucesServicios` de `realCustomers`; `overdueByCustomer()` expone `isCrucesServicios`; `ReceivablesPdfService` refleja los filtros de tipo de cliente en el encabezado del PDF.
+- **Web:** checkbox **Cruces / Servicios** en `/sales/customers/new` y `/sales/customers/[id]`; filtro checkbox **Cruces / Servicios** en `/receivables` (propagado a PDF y Excel); nueva pestaña **Cruces / Servicios** en `/receivables/recordatorios` que separa estos clientes de la pestaña **Clientes**.
+
 #### Sesión 202 (2026-12-08) — Ubicación en productos y reporte consolidado de nómina por fecha
 - **Ubicación en productos:** columna `Product.location` (migración `20261208160000_product_location` + `deploy/fix-schema.sql`), soporte en `CreateProductDto`/`ProductsService`, badge de ubicación en cabecera y campo editable **Ubicación** en ficha del artículo (`/catalog/products/[code]`), creación (`/catalog/products/new`) y `ProductFormModal`.
 - **Reporte consolidado de corridas de nómina (`/payroll/runs`):** motor puro `payroll-summary.ts` (+ `payroll-summary.check.ts`), endpoints `GET /payroll-runs/summary` y `GET /payroll-runs/summary/pdf` con los mismos cálculos de `/relation/pdf` (`Salario`, `Total HE`, `Total`) por corrida y acumulados por empleado/departamento; nueva pestaña **Reporte por fecha** en `/payroll/runs` (`period-summary-report.tsx`) con filtro por fecha, presets de mes, tabla matriz expandible, PDF y exportación Excel.

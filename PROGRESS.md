@@ -44,6 +44,19 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🔀 Clientes "Cruces / Servicios" + filtro en CxC y pestaña en Recordatorios (2026-12-09, Sesión 203) — ⏳ PENDIENTE DEPLOY
+- **BD (migración idempotente `20261209153000_customer_cruces_servicios`, espejada en `deploy/fix-schema.sql`):** nueva columna `Customer.isCrucesServicios BOOLEAN NOT NULL DEFAULT false`.
+- **API (`apps/api/src/modules/customers/` y `receivables/`):**
+  - `CreateCustomerDto` / `UpdateCustomerDto`: soporte para `isCrucesServicios`.
+  - `QueryReceivablesDto` + `ReceivablesService.buildWhere()`: nuevo filtro `crucesServiciosOnly=true` (`customer.isCrucesServicios = true`), y `realCustomers=true` ahora también excluye `isCrucesServicios: false` (además de empresas del grupo, empleados y plataformas).
+  - `ReceivablesService.overdueByCustomer()`: devuelve `isCrucesServicios` por cliente para `/receivables/recordatorios`.
+  - `ReceivablesPdfService`: incluye el filtro activo (`Solo empleados`, `Solo Cruces / Servicios`, `Clientes reales`) en el encabezado de los reportes PDF (`/receivables/report/pdf` y `/receivables/report/by-seller/pdf`).
+- **Web:**
+  - Maestro de clientes (`/sales/customers/new` y `/sales/customers/[id]`): checkbox **Cruces / Servicios** junto a *Empresa del grupo* y *Es empleado*.
+  - Cuentas por cobrar (`/receivables`): checkbox **Cruces / Servicios** (mutuamente excluyente con *Solo empleados* y *Clientes reales*; aplicado también a PDF, PDF por vendedor y Excel) y tooltip actualizado en *Clientes reales*.
+  - Recordatorios (`/receivables/recordatorios`): nueva pestaña/filtro **Cruces / Servicios** con su contador, separando estos clientes de la pestaña **Clientes** (prioridad excluyente: *Empleados* > *Empresas del grupo* > *Cruces / Servicios* > *Clientes*).
+- **Verificado en local:** `prisma generate` (v5.22.0), `tsc --noEmit` (API + Web) y `nest build` con 0 errores.
+
 ## 📍 Ubicación en productos + Reporte consolidado de nómina por fecha (2026-12-08, Sesión 202) — ⏳ PENDIENTE DEPLOY
 - **Campo `location` (Ubicación) en productos:**
   - **BD (migración idempotente `20261208160000_product_location`, espejada en `deploy/fix-schema.sql`):** nueva columna `Product.location TEXT` (separada de `exhibitionLocation` de vitrina).

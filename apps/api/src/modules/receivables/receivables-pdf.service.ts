@@ -145,6 +145,9 @@ export class ReceivablesPdfService {
     if (query.status) filtros.push(`Estado: ${STATUS_LABELS[query.status] || query.status}`);
     if (query.type) filtros.push(`Tipo: ${query.type}`);
     if (query.from || query.to) filtros.push(`Fechas: ${query.from || '...'} a ${query.to || '...'}`);
+    if (query.employeeOnly) filtros.push('Solo empleados');
+    if (query.crucesServiciosOnly) filtros.push('Solo Cruces / Servicios');
+    if (query.realCustomers) filtros.push('Clientes reales');
     filtros.push('Solo con saldo pendiente');
     doc.fontSize(9).font('Helvetica').fillColor('#334155');
     doc.text(filtros.join('     '), 40, 80, { width: RIGHT - 40 });
@@ -317,6 +320,9 @@ export class ReceivablesPdfService {
     if (query.status) filtros.push(`Estado: ${STATUS_LABELS[query.status] || query.status}`);
     if (query.type) filtros.push(`Tipo: ${query.type}`);
     if (query.from || query.to) filtros.push(`Fechas: ${query.from || '...'} a ${query.to || '...'}`);
+    if (query.employeeOnly) filtros.push('Solo empleados');
+    if (query.crucesServiciosOnly) filtros.push('Solo Cruces / Servicios');
+    if (query.realCustomers) filtros.push('Clientes reales');
     filtros.push('Solo con saldo pendiente (sin pagadas ni plataformas Cashea/Crediagro)');
     doc.fontSize(9).font('Helvetica').fillColor('#334155');
     doc.text(filtros.join('     '), 40, 80, { width: RIGHT - 40 });

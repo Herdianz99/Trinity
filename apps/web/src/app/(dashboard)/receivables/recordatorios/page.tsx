@@ -21,6 +21,7 @@ interface OverdueCustomer {
   rif: string | null;
   isEmployee: boolean;
   isGroupCompany: boolean;
+  isCrucesServicios: boolean;
   lastReminderAt: string | null;
   reminderNote: string | null;
   count: number;
@@ -31,10 +32,10 @@ interface OverdueCustomer {
   upcoming: OverdueItem[];
 }
 
-type TabKey = 'todos' | 'empleados' | 'grupo' | 'clientes';
-// Categoría del cliente (excluyentes): empleado > empresa del grupo > cliente normal.
+type TabKey = 'todos' | 'empleados' | 'grupo' | 'cruces' | 'clientes';
+// Categoría del cliente (excluyentes): empleado > empresa del grupo > cruces/servicios > cliente normal.
 const catOf = (c: OverdueCustomer): Exclude<TabKey, 'todos'> =>
-  c.isEmployee ? 'empleados' : c.isGroupCompany ? 'grupo' : 'clientes';
+  c.isEmployee ? 'empleados' : c.isGroupCompany ? 'grupo' : c.isCrucesServicios ? 'cruces' : 'clientes';
 
 const fmt = (n: number) =>
   (n || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -121,7 +122,7 @@ export default function RecordatoriosPage() {
   }, [customers, search]);
 
   const tabCounts = useMemo(() => {
-    const counts = { todos: bySearch.length, empleados: 0, grupo: 0, clientes: 0 };
+    const counts = { todos: bySearch.length, empleados: 0, grupo: 0, cruces: 0, clientes: 0 };
     for (const c of bySearch) counts[catOf(c)] += 1;
     return counts;
   }, [bySearch]);
@@ -277,6 +278,7 @@ export default function RecordatoriosPage() {
           { key: 'clientes', label: 'Clientes' },
           { key: 'empleados', label: 'Empleados' },
           { key: 'grupo', label: 'Empresas del grupo' },
+          { key: 'cruces', label: 'Cruces / Servicios' },
         ] as { key: TabKey; label: string }[]).map((t) => {
           const active = tab === t.key;
           return (

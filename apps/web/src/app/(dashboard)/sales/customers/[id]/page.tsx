@@ -20,6 +20,7 @@ interface Customer {
   latitude?: number | null; longitude?: number | null; locationAccuracyM?: number | null; locationUpdatedAt?: string | null;
   isGroupCompany?: boolean;
   isEmployee?: boolean;
+  isCrucesServicios?: boolean;
   creditAuthorizedBy?: string | null;
   creditReviewedAt?: string | null;
   createdBy?: { id: string; name: string } | null;
@@ -164,6 +165,7 @@ export default function CustomerDetailPage() {
         address: data.address || '', creditLimit: data.creditLimit, creditDays: data.creditDays,
         isGroupCompany: data.isGroupCompany ?? false,
         isEmployee: data.isEmployee ?? false,
+        isCrucesServicios: data.isCrucesServicios ?? false,
         creditAuthorizedBy: data.creditAuthorizedBy || '',
         sellerId: data.sellerId || '',
         minOrderUsd: data.minOrderUsd ?? 0,
@@ -478,6 +480,20 @@ export default function CustomerDetailPage() {
                 <span className="text-sm text-slate-200 block">Es empleado</span>
                 <span className="text-xs text-slate-500">
                   Marca al cliente como empleado (para reportes / cobro por sueldo).
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 p-3 rounded-lg border border-slate-700/50 bg-slate-800/30 cursor-pointer hover:border-amber-500/30 transition-colors">
+              <input
+                type="checkbox"
+                checked={form.isCrucesServicios ?? false}
+                onChange={e => setForm((f: any) => ({ ...f, isCrucesServicios: e.target.checked }))}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+              />
+              <span>
+                <span className="text-sm text-slate-200 block">Cruces / Servicios</span>
+                <span className="text-xs text-slate-500">
+                  Marca al cliente como cuenta de cruces o servicios (se separa en Cuentas por Cobrar y Recordatorios).
                 </span>
               </span>
             </label>

@@ -3528,3 +3528,6 @@ ALTER TABLE "ChatbotConfig" ALTER COLUMN "model" SET DEFAULT 'anthropic/claude-h
 
 -- ===== Ubicacion fisica del producto (20261208160000_product_location) =====
 ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "location" TEXT;
+
+-- ===== Cliente Cruces / Servicios (20261209153000_customer_cruces_servicios) =====
+ALTER TABLE "Customer" ADD COLUMN IF NOT EXISTS "isCrucesServicios" BOOLEAN NOT NULL DEFAULT false;
