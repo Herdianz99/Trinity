@@ -215,6 +215,7 @@ function parseArgs(argv) {
     out: null,
     apply: false,
     ajustarAlSaldo: false,
+    ajustarMaxDiff: null,
     tolerarFechaBanco: 0,
     fechaRecibo: 'cashea',
     soloBancoCruce: false,
@@ -228,6 +229,12 @@ function parseArgs(argv) {
     if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--apply') opts.apply = true;
     else if (a === '--ajustar-al-saldo') opts.ajustarAlSaldo = true;
+    else if (a === '--ajustar-max-diff') {
+      const v = Number(argv[++i]);
+      if (!Number.isFinite(v) || v < 0) throw new Error('Valor inválido para --ajustar-max-diff');
+      opts.ajustarAlSaldo = true;
+      opts.ajustarMaxDiff = v;
+    }
     else if (a === '--tolerar-fecha-banco') opts.tolerarFechaBanco = Number(argv[++i] || 0);
     else if (a === '--fecha-recibo') opts.fechaRecibo = String(argv[++i] || 'cashea').toLowerCase();
     else if (a === '--todas-sucursales') opts.todasSucursales = true;
@@ -266,6 +273,7 @@ Opciones:
   --out,     -o <archivo>   Ruta del Excel de reporte/incidencias (.xlsx)
   --apply                   Crea los recibos en BORRADOR en Trinity (sin esto es solo simulación)
   --ajustar-al-saldo        Si el monto del Excel supera el saldo pendiente en Trinity, aplica el saldo pendiente
+  --ajustar-max-diff <USD>  Igual que --ajustar-al-saldo pero solo cuando la diferencia es <= <USD> (ej. 0.05)
   --tolerar-fecha-banco <N> Acepta que el banco liquide hasta N días después de Cashea (ej. 3 para Bancaribe fin de semana/feriados; default 0 = fecha exacta)
   --fecha-recibo <cashea|banco> Fecha que lleva el recibo en borrador (default: cashea)
   --solo-banco-cruce        Solo prueba el cruce Cashea vs Banco sin conectarse a Trinity
@@ -861,7 +869,7 @@ function runPrismaBridge(empresa, isLocal, payload) {
 
 // ── Paso 2: Cruce contra Trinity ERP ─────────────────────────────────────────
 
-function crossCheckTrinity(groups, dbData, { ajustarAlSaldo = false } = {}) {
+function crossCheckTrinity(groups, dbData, { ajustarAlSaldo = false, ajustarMaxDiff = null } = {}) {
   const { receivables, draftItems, rates } = dbData;
 
   const rateByDate = new Map(rates.map((r) => [r.date, r.rate]));
@@ -998,9 +1006,10 @@ function crossCheckTrinity(groups, dbData, { ajustarAlSaldo = false } = {}) {
     }
 
     let wasCappedToBalance = false;
-    if (round2(g.amountUsd - remainingBefore) > 0.01) {
-      if (!ajustarAlSaldo) {
-        const diff = round2(g.amountUsd - remainingBefore);
+    const diff = round2(g.amountUsd - remainingBefore);
+    if (diff > 0.01) {
+      const canAdjust = ajustarAlSaldo && (ajustarMaxDiff === null || diff <= ajustarMaxDiff);
+      if (!canAdjust) {
         incidencias.push({
           tipo: 'MONTO_SUPERA_SALDO',
           detalle: `Monto Excel $${g.amountUsd.toFixed(2)} supera el saldo disponible $${remainingBefore.toFixed(2)} en $${diff.toFixed(2)} (saldo real BD: $${realBalance.toFixed(2)})`,
@@ -1628,7 +1637,10 @@ function main() {
         `✔ Datos Trinity: ${dbData.receivables.length} CxC Cashea, ${dbData.draftItems.length} ítems en borradores abiertos, ${dbData.rates.length}/${uniqueDates.length} tasas BCV`,
       );
 
-      const cross = crossCheckTrinity(groups, dbData, { ajustarAlSaldo: opts.ajustarAlSaldo });
+      const cross = crossCheckTrinity(groups, dbData, {
+        ajustarAlSaldo: opts.ajustarAlSaldo,
+        ajustarMaxDiff: opts.ajustarMaxDiff,
+      });
       trinityIncidencias = cross.incidencias;
       receiptPlans = cross.receiptPlans.map((p) => ({ ...p, empresaKey: empresa.key, empresaLabel: empresa.label }));
 
@@ -1655,7 +1667,10 @@ function main() {
 
       for (const { empresa: emp, dbData } of empresaDataList) {
         const empGroups = groupsByEmpresa.get(emp.key) || [];
-        const cross = crossCheckTrinity(empGroups, dbData, { ajustarAlSaldo: opts.ajustarAlSaldo });
+        const cross = crossCheckTrinity(empGroups, dbData, {
+          ajustarAlSaldo: opts.ajustarAlSaldo,
+          ajustarMaxDiff: opts.ajustarMaxDiff,
+        });
         const empPlans = cross.receiptPlans.map((p) => ({
           ...p,
           empresaKey: emp.key,
