@@ -44,7 +44,8 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
-## 🔀 Clientes "Cruces / Servicios" + filtro en CxC y pestaña en Recordatorios (2026-12-09, Sesión 203) — ⏳ PENDIENTE DEPLOY
+## 🔀 Clientes "Cruces / Servicios" + filtro en CxC y pestaña en Recordatorios (2026-12-09, Sesión 203) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (2026-12-09, `6d795831`, sin `agrotrac`)
+- **Deploy 2026-12-09 (noche) en las 7 empresas (`6d795831`, 1 empresa a la vez por servidor, excluyendo `agrotrac`):** `chica` (`134.209.220.233`, `NODE_OPTIONS=--max-old-space-size=1536`), `mayor` → `grande` (`134.209.164.59`), `total` → `totalturen` (`161.35.52.221`), `aceros` → `acerosmayor` (`147.182.130.6`). Verificado en las 7: `HEAD=6d795831`, migraciones `20261207180000_chatbot_default_openrouter` (en las 6 que faltaban), `20261208160000_product_location` y `20261209153000_customer_cruces_servicios` aplicadas sin errores, `/health` `database: ok`, Web `/login` y `/api/tenant-info` HTTP `200`, y `/payroll-runs/summary` HTTP `401` (activo).
 - **BD (migración idempotente `20261209153000_customer_cruces_servicios`, espejada en `deploy/fix-schema.sql`):** nueva columna `Customer.isCrucesServicios BOOLEAN NOT NULL DEFAULT false`.
 - **API (`apps/api/src/modules/customers/` y `receivables/`):**
   - `CreateCustomerDto` / `UpdateCustomerDto`: soporte para `isCrucesServicios`.
@@ -63,7 +64,7 @@
   - Mejorado `scripts/conciliar-cashea.cjs` con `--ajustar-max-diff <USD>` para ajustar automáticamente solo diferencias de redondeo hasta un tope y dejar discrepancias mayores en incidencias para revisión.
   - **`chica` (`trebol_db`):** **22 recibos `DRAFT`** creados (`RCB-0302` al `RCB-0323`, fechas `2026-11-16` a `2026-12-08`, 232 CxC de `Ferreconstrucciones` y `Total San Rafael`, **\$5.214,21**, creador Diego Hernandez; incluye 5 pagos del `18/11` liquidados en BNC el `19/11` y 22 cuotas finales ajustadas por redondeo ≤\$0,05) + 17 incidencias (4 `MONTO_SUPERA_SALDO` >\$0,05 para revisión: `NE-26-00002865`, `VTA-26-00000982`, `VTA-26-00000780`, `NE-26-00003111` + 13 `YA_PAGADO_EN_SISTEMA`). Reporte en `reportes-cashea/incidencias-cashea-chica-APLICADO-2026-11-16_a_2026-12-08.xlsx`.
 
-## 📍 Ubicación en productos + Reporte consolidado de nómina por fecha (2026-12-08, Sesión 202) — ⏳ PENDIENTE DEPLOY
+## 📍 Ubicación en productos + Reporte consolidado de nómina por fecha (2026-12-08, Sesión 202) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (2026-12-09, `6d795831`, sin `agrotrac`)
 - **Campo `location` (Ubicación) en productos:**
   - **BD (migración idempotente `20261208160000_product_location`, espejada en `deploy/fix-schema.sql`):** nueva columna `Product.location TEXT` (separada de `exhibitionLocation` de vitrina).
   - **API (`apps/api/src/modules/products/`):** `CreateProductDto` / `UpdateProductDto` y `ProductsService` (`create` / `update`) aceptan y normalizan `location` (trim; vacío → `null`, máx. 200 caracteres).
@@ -79,7 +80,7 @@
 - **Intervención directa en producción (2026-12-08, grande `trinity_db`):**
   - Revertido y eliminado `REP-0446` (`cmxf5trtq07jpbiqu6eqodkqr`): restaurados stocks en `default-warehouse` de los 7 artículos de salida (`FER00008/09/10/11/13/78`, `FER12423`) y 7 de entrada (`CON26383..CON26389` de vuelta a `20`), restaurados costos/precios originales (`$5.1691` / `$10.29` / `$8.63`–`$9.23`) y limpiados los 14 `StockMovement` y 14 `ProductPriceLog` asociados.
 
-## 🏷️ Marca blanca y selector de empresas escalable por grupo (2026-12-07, Sesión 201) — ⏳ PENDIENTE DEPLOY
+## 🏷️ Marca blanca y selector de empresas escalable por grupo (2026-12-07, Sesión 201) — ✅ DESPLEGADO EN LAS 7 EMPRESAS (2026-12-09, `6d795831`, sin `agrotrac`)
 - **Selector de empresas multi-grupo del lado del servidor (`apps/web/src/lib/companies-server.ts` + `GET /api/tenant-info`):**
   - El listado de empresas del Grupo El Trébol ya **no viaja en el bundle JS del navegador** (`companies.ts` ahora solo expone tipos + caché `fetchTenantInfo()`).
   - Nueva ruta pública `GET /api/tenant-info` (`force-dynamic`, registrada en `publicPaths` de `middleware.ts`): lee el `Host` real (`x-forwarded-host`/`host`) y las variables opcionales de entorno en runtime (sin rebuild):
