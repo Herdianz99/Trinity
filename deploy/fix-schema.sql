@@ -3531,3 +3531,7 @@ ALTER TABLE "Product" ADD COLUMN IF NOT EXISTS "location" TEXT;
 
 -- ===== Cliente Cruces / Servicios (20261209153000_customer_cruces_servicios) =====
 ALTER TABLE "Customer" ADD COLUMN IF NOT EXISTS "isCrucesServicios" BOOLEAN NOT NULL DEFAULT false;
+
+-- ===== Banner solo imagen en tienda online (20261211170000_store_banner_image_only) =====
+ALTER TABLE "StoreBanner" ADD COLUMN IF NOT EXISTS "imageOnly" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "StoreBanner" ALTER COLUMN "title" SET DEFAULT '';

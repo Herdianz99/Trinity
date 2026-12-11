@@ -559,10 +559,11 @@ model Brand {
 model StoreBanner {
   id        String   @id @default(cuid())
   placement String   @default("HERO")
-  title     String
+  title     String   @default("")
   subtitle  String?
   tag       String?
   imageKey  String? // key en Spaces; se resuelve a URL de CDN al exportar
+  imageOnly Boolean  @default(false) // true = muestra solo la foto en la tienda (sin textos, botones ni overlay oscuro)
   linkUrl   String?
   linkLabel String?
   sortOrder Int      @default(0)

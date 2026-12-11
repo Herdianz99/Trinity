@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 204 (2026-12-11) — Modo "Solo imagen" para banners de la tienda online
+- **BD (migración `20261211170000_store_banner_image_only` + `deploy/fix-schema.sql`):** columna `StoreBanner.imageOnly BOOLEAN NOT NULL DEFAULT false` y default `''` en `StoreBanner.title`.
+- **API (`store-customization` + `store-export`):** soporte de `imageOnly` en `CreateBannerDto`/`UpdateBannerDto`/`StoreCustomizationService` (título opcional cuando `imageOnly: true`) y exportación de `imageOnly` en `meta.json` (`ExportBanner`).
+- **Web (`/store/personalizacion`):** checkbox **"Solo imagen (sin textos ni fondo oscuro)"** en cada banner; oculta textos/botón, convierte el título en **Nombre interno (opcional)** y permite un enlace clicable opcional sobre toda la imagen.
+- **Tienda online (`trebol-shop`):** `HeroSection` y `PromoSection` muestran únicamente la imagen limpia (sin overlay oscuro, sin textos y sin botón fijo `"Ver catálogo completo →"`) cuando `imageOnly` está activo.
+
 #### Sesión 203 (2026-12-09) — Clientes "Cruces / Servicios" en maestro de clientes, CxC y Recordatorios
 - **BD (migración `20261209153000_customer_cruces_servicios` + `deploy/fix-schema.sql`):** columna `Customer.isCrucesServicios BOOLEAN NOT NULL DEFAULT false`.
 - **API (`customers` + `receivables`):** `CreateCustomerDto`/`UpdateCustomerDto` aceptan `isCrucesServicios`; `QueryReceivablesDto` + `ReceivablesService.buildWhere()` agregan `crucesServiciosOnly` y excluyen `isCrucesServicios` de `realCustomers`; `overdueByCustomer()` expone `isCrucesServicios`; `ReceivablesPdfService` refleja los filtros de tipo de cliente en el encabezado del PDF.

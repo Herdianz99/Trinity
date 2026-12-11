@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SpacesService } from '../product-images/spaces.service';
 import { StoreExportService } from '../store-export/store-export.service';
@@ -59,14 +59,46 @@ export class StoreCustomizationService {
   }
 
   async create(dto: CreateBannerDto) {
-    const banner = await this.prisma.storeBanner.create({ data: dto });
+    const imageOnly = dto.imageOnly ?? false;
+    const title = (dto.title ?? '').trim();
+    if (!imageOnly && !title) {
+      throw new BadRequestException('El título es obligatorio (o activa el modo "Solo imagen").');
+    }
+    const cleanOpt = (v?: string) => (v === undefined ? undefined : v.trim() || null);
+    const banner = await this.prisma.storeBanner.create({
+      data: {
+        ...dto,
+        imageOnly,
+        title,
+        subtitle: cleanOpt(dto.subtitle),
+        tag: cleanOpt(dto.tag),
+        linkUrl: cleanOpt(dto.linkUrl),
+        linkLabel: cleanOpt(dto.linkLabel),
+      },
+    });
     this.storeExport.scheduleExport();
     return this.withUrl(banner);
   }
 
   async update(id: string, dto: UpdateBannerDto) {
-    await this.findOne(id);
-    const banner = await this.prisma.storeBanner.update({ where: { id }, data: dto });
+    const existing = await this.findOne(id);
+    const nextImageOnly = dto.imageOnly !== undefined ? dto.imageOnly : existing.imageOnly;
+    const nextTitle = dto.title !== undefined ? dto.title.trim() : existing.title;
+    if (!nextImageOnly && !nextTitle) {
+      throw new BadRequestException('El título es obligatorio (o activa el modo "Solo imagen").');
+    }
+    const cleanOpt = (v?: string) => (v === undefined ? undefined : v.trim() || null);
+    const banner = await this.prisma.storeBanner.update({
+      where: { id },
+      data: {
+        ...dto,
+        ...(dto.title !== undefined ? { title: nextTitle } : {}),
+        subtitle: cleanOpt(dto.subtitle),
+        tag: cleanOpt(dto.tag),
+        linkUrl: cleanOpt(dto.linkUrl),
+        linkLabel: cleanOpt(dto.linkLabel),
+      },
+    });
     this.storeExport.scheduleExport();
     return this.withUrl(banner);
   }

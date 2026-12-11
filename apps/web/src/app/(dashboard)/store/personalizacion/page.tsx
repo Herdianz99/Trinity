@@ -23,6 +23,7 @@ type Banner = {
   tag: string | null;
   imageKey: string | null;
   imageUrl: string | null;
+  imageOnly: boolean;
   linkUrl: string | null;
   linkLabel: string | null;
   sortOrder: number;
@@ -288,9 +289,17 @@ function BannerEditor({
   const [deleting, setDeleting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setForm(banner);
+  }, [banner]);
+
   const isPromo = form.placement === 'PROMO';
 
   async function save() {
+    if (!form.imageOnly && !form.title.trim()) {
+      setMsg({ type: 'err', text: 'El título es obligatorio (o activa "Solo imagen").' });
+      return;
+    }
     setSaving(true);
     setMsg(null);
     try {
@@ -299,15 +308,20 @@ function BannerEditor({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           title: form.title,
-          subtitle: form.subtitle,
-          tag: form.tag,
-          linkUrl: form.linkUrl,
-          linkLabel: form.linkLabel,
+          subtitle: form.subtitle ?? '',
+          tag: form.tag ?? '',
+          imageOnly: form.imageOnly,
+          linkUrl: form.linkUrl ?? '',
+          linkLabel: form.linkLabel ?? '',
           sortOrder: Number(form.sortOrder) || 0,
           isActive: form.isActive,
         }),
       });
-      if (!res.ok) throw new Error('No se pudo guardar');
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null);
+        const detail = Array.isArray(errBody?.message) ? errBody.message.join(', ') : errBody?.message;
+        throw new Error(detail || 'No se pudo guardar');
+      }
       setMsg({ type: 'ok', text: 'Banner guardado.' });
       onChanged();
     } catch (e) {
@@ -364,14 +378,24 @@ function BannerEditor({
           <div className="relative aspect-[16/9] rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center">
             {form.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={form.imageUrl} alt={form.title} className="w-full h-full object-cover" />
+              <img src={form.imageUrl} alt={form.title || 'Banner'} className="w-full h-full object-cover" />
             ) : (
               <div className="flex flex-col items-center gap-1 text-slate-500 text-xs">
                 <ImageIcon size={24} />
                 {isPromo ? 'Imagen opcional' : 'Sin imagen'}
               </div>
             )}
+            {form.imageOnly ? (
+              <span className="absolute top-2 left-2 rounded-md bg-emerald-600/90 px-2 py-0.5 text-[11px] font-semibold text-white shadow">
+                Solo imagen
+              </span>
+            ) : null}
           </div>
+          {form.imageOnly && !form.imageUrl ? (
+            <p className="mt-1.5 text-[11px] text-amber-400">
+              Sube una imagen para que este banner se muestre en la tienda.
+            </p>
+          ) : null}
           <input ref={fileRef} type="file" accept="image/*" onChange={handleFile} className="hidden" />
           <button
             onClick={() => fileRef.current?.click()}
@@ -385,63 +409,118 @@ function BannerEditor({
 
         {/* Campos */}
         <div className="flex-1 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Etiqueta (tag)">
-              <input
-                className="input-field !py-2 text-sm"
-                value={form.tag ?? ''}
-                placeholder={isPromo ? 'Oferta del mes' : 'Herramientas eléctricas'}
-                onChange={(e) => setForm((f) => ({ ...f, tag: e.target.value }))}
-              />
-            </Field>
-            <Field label="Orden">
-              <div className="flex items-center gap-2">
-                <GripVertical size={16} className="text-slate-500" />
-                <input
-                  type="number"
-                  className="input-field !py-2 text-sm"
-                  value={form.sortOrder}
-                  onChange={(e) => setForm((f) => ({ ...f, sortOrder: Number(e.target.value) }))}
-                />
-              </div>
-            </Field>
-          </div>
-
-          <Field label="Título *">
+          {/* Modo solo imagen */}
+          <label className="flex items-start gap-2.5 rounded-lg border border-slate-700/60 bg-slate-900/40 px-3 py-2.5 cursor-pointer hover:border-slate-600 transition-colors">
             <input
-              className="input-field !py-2 text-sm"
-              value={form.title}
-              onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+              type="checkbox"
+              checked={Boolean(form.imageOnly)}
+              onChange={(e) => setForm((f) => ({ ...f, imageOnly: e.target.checked }))}
+              className="mt-0.5 h-4 w-4 rounded border-slate-600 accent-emerald-500"
             />
-          </Field>
+            <span className="leading-tight">
+              <span className="block text-sm font-medium text-slate-200">
+                Solo imagen (sin textos ni fondo oscuro)
+              </span>
+              <span className="block text-xs text-slate-400 mt-0.5">
+                Actívalo si la foto ya trae su propio diseño y texto. La tienda mostrará únicamente la imagen limpia.
+              </span>
+            </span>
+          </label>
 
-          <Field label="Subtítulo">
-            <textarea
-              className="input-field !py-2 text-sm"
-              rows={2}
-              value={form.subtitle ?? ''}
-              onChange={(e) => setForm((f) => ({ ...f, subtitle: e.target.value }))}
-            />
-          </Field>
+          {form.imageOnly ? (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="Nombre interno (opcional, no se muestra en la tienda)">
+                  <input
+                    className="input-field !py-2 text-sm"
+                    value={form.title}
+                    placeholder="Ej: Promo Cashea Diciembre"
+                    onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Orden">
+                  <div className="flex items-center gap-2">
+                    <GripVertical size={16} className="text-slate-500" />
+                    <input
+                      type="number"
+                      className="input-field !py-2 text-sm"
+                      value={form.sortOrder}
+                      onChange={(e) => setForm((f) => ({ ...f, sortOrder: Number(e.target.value) }))}
+                    />
+                  </div>
+                </Field>
+              </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="Enlace del botón (URL)">
-              <input
-                className="input-field !py-2 text-sm"
-                value={form.linkUrl ?? ''}
-                placeholder="/ofertas o /categorias/herramientas-electricas"
-                onChange={(e) => setForm((f) => ({ ...f, linkUrl: e.target.value }))}
-              />
-            </Field>
-            <Field label="Texto del botón">
-              <input
-                className="input-field !py-2 text-sm"
-                value={form.linkLabel ?? ''}
-                placeholder="Ver oferta"
-                onChange={(e) => setForm((f) => ({ ...f, linkLabel: e.target.value }))}
-              />
-            </Field>
-          </div>
+              <Field label="Enlace al hacer clic en la imagen (opcional)">
+                <input
+                  className="input-field !py-2 text-sm"
+                  value={form.linkUrl ?? ''}
+                  placeholder="/productos o /ofertas (vacío = sin enlace)"
+                  onChange={(e) => setForm((f) => ({ ...f, linkUrl: e.target.value }))}
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="Etiqueta (tag)">
+                  <input
+                    className="input-field !py-2 text-sm"
+                    value={form.tag ?? ''}
+                    placeholder={isPromo ? 'Oferta del mes' : 'Herramientas eléctricas'}
+                    onChange={(e) => setForm((f) => ({ ...f, tag: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Orden">
+                  <div className="flex items-center gap-2">
+                    <GripVertical size={16} className="text-slate-500" />
+                    <input
+                      type="number"
+                      className="input-field !py-2 text-sm"
+                      value={form.sortOrder}
+                      onChange={(e) => setForm((f) => ({ ...f, sortOrder: Number(e.target.value) }))}
+                    />
+                  </div>
+                </Field>
+              </div>
+
+              <Field label="Título *">
+                <input
+                  className="input-field !py-2 text-sm"
+                  value={form.title}
+                  onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                />
+              </Field>
+
+              <Field label="Subtítulo">
+                <textarea
+                  className="input-field !py-2 text-sm"
+                  rows={2}
+                  value={form.subtitle ?? ''}
+                  onChange={(e) => setForm((f) => ({ ...f, subtitle: e.target.value }))}
+                />
+              </Field>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="Enlace del botón (URL)">
+                  <input
+                    className="input-field !py-2 text-sm"
+                    value={form.linkUrl ?? ''}
+                    placeholder="/ofertas o /categorias/herramientas-electricas"
+                    onChange={(e) => setForm((f) => ({ ...f, linkUrl: e.target.value }))}
+                  />
+                </Field>
+                <Field label="Texto del botón">
+                  <input
+                    className="input-field !py-2 text-sm"
+                    value={form.linkLabel ?? ''}
+                    placeholder="Ver oferta"
+                    onChange={(e) => setForm((f) => ({ ...f, linkLabel: e.target.value }))}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-700/50">
             <button

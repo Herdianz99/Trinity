@@ -53,6 +53,7 @@ export interface ExportBanner {
   subtitle: string | null;
   tag: string | null;
   imageUrl: string | null;
+  imageOnly?: boolean;
   linkUrl: string | null;
   linkLabel: string | null;
   order: number;

@@ -79,6 +79,7 @@ export class StoreExportService {
       subtitle: b.subtitle,
       tag: b.tag,
       imageUrl: b.imageKey ? this.spaces.cdnUrl(b.imageKey) : null,
+      imageOnly: b.imageOnly,
       linkUrl: b.linkUrl,
       linkLabel: b.linkLabel,
       order: b.sortOrder,

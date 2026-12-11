@@ -1,5 +1,5 @@
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString } from 'class-validator';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class CreateBannerDto {
   @ApiPropertyOptional({ enum: ['HERO', 'PROMO'], default: 'HERO' })
@@ -7,10 +7,10 @@ export class CreateBannerDto {
   @IsIn(['HERO', 'PROMO'])
   placement?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ description: 'Título visible (o nombre interno opcional si imageOnly es true)' })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
-  title: string;
+  title?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -22,7 +22,12 @@ export class CreateBannerDto {
   @IsString()
   tag?: string;
 
-  @ApiPropertyOptional({ description: 'A dónde va el botón de acción' })
+  @ApiPropertyOptional({ description: 'Si es true, la tienda muestra solo la imagen limpia (sin textos, botones ni overlay oscuro)', default: false })
+  @IsOptional()
+  @IsBoolean()
+  imageOnly?: boolean;
+
+  @ApiPropertyOptional({ description: 'A dónde va el botón de acción (o el clic en toda la imagen si imageOnly)' })
   @IsOptional()
   @IsString()
   linkUrl?: string;
