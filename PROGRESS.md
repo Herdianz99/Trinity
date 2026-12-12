@@ -44,7 +44,8 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
-## 🖼️ Banners "Solo imagen" en Personalización de Tienda (2026-12-11, Sesión 204) — ⏳ PENDIENTE DE DEPLOY (Trinity + `trebol-shop`)
+## 🖼️ Banners "Solo imagen" en Personalización de Tienda (2026-12-11, Sesión 204) — ✅ DESPLEGADO EN GRANDE (`ae280195`) + `trebol-shop` (`421e2ed`)
+- **Deploy 2026-12-11 (noche) en empresa grande (`134.209.164.59`, `ae280195`) + `trebol-shop` (`421e2ed` → Vercel):** migración `20261211170000_store_banner_image_only` aplicada, schema auditado OK, API + Web reconstruidos y online (`/health` OK), `StoreBanner.imageOnly` verificado en `trinity_db`.
 - **Problema:** Cuando se sube un banner con su propio diseño y texto (ej. promo Cashea), la validación de Trinity exigía título obligatorio y la tienda (`trebol-shop`) superponía título, subtítulo, botones (`Ver catálogo completo →`) y una capa oscura (`bg-black/55`) encima de la imagen.
 - **BD (migración idempotente `20261211170000_store_banner_image_only`, espejada en `deploy/fix-schema.sql`):** nueva columna `StoreBanner.imageOnly BOOLEAN NOT NULL DEFAULT false` y `StoreBanner.title` con default `''`.
 - **API (`apps/api/src/modules/store-customization/` y `store-export/`):**
@@ -52,10 +53,10 @@
   - `StoreExportService.fetchBanners()` + `ExportBanner`: exportan `imageOnly` en `meta.json` al CDN.
 - **Web (`/store/personalizacion`):**
   - Nuevo checkbox **"Solo imagen (sin textos ni fondo oscuro)"** en cada `BannerEditor`, con badge `Solo imagen` en la miniatura. Cuando está activo oculta etiqueta/subtítulo/texto del botón, deja un campo opcional de **Nombre interno** (no visible en la tienda) y un **Enlace al hacer clic en la imagen (opcional)**.
-- **Tienda online (`trebol-shop`, pendiente de push/Vercel):**
+- **Tienda online (`trebol-shop`, `421e2ed`, publicado en Vercel):**
   - `lib/snapshot.ts` + `lib/db.ts`: propagan `imageOnly` en `SnapshotBanner` / `getActiveBanners()`.
   - `components/home/HeroSection.tsx` y `PromoSection.tsx`: cuando `imageOnly` es `true` (o sin textos), renderizan únicamente la imagen limpia con su proporción natural, sin capa oscura (`bg-black/55`), sin textos ni botones, y con enlace clicable opcional si tiene `linkUrl` (conservando controles del carrusel si hay 2+ diapositivas).
-- **Verificado en local:** `prisma generate` (v5.22.0), `tsc --noEmit` (Trinity API + Trinity Web + `trebol-shop`) y `nest build` con 0 errores. **Sin deploy todavía** por solicitud del usuario (desplegar al cierre de jornada).
+- **Verificado en local:** `prisma generate` (v5.22.0), `tsc --noEmit` (Trinity API + Trinity Web + `trebol-shop`), `nest build` y `next lint` con 0 errores.
 - **Intervenciones directas en producción (2026-12-10):**
   - **Total Turén (`totalturen_db`):** factura de compra `FC-00033` y su `Payable` (`cmvcuz3f501yz8mkgqj96z9fg`) reasignados de `TIENDAS TOTAL TOOLS C.A` (`J-506131293`) a `TOTAL TOOLS VENEZUELA, C.A` (`J-402574142`).
   - **Grande (`trinity_db`):** factura `NE3-26-00007881` cambiada de `BINANCE` a `DOLAR` (mismo vuelto `EFECTIVO` Bs. 2.026,95), actualizado su `CashLedgerEntry` (`isCash: true`) en sesión abierta `Caja Notas 3` y creado su `BankMovement` `COBRO` (+ \$39,00) en `Principal Divisa` (`Dolares efectivo`).
