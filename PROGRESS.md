@@ -60,7 +60,8 @@
 - **Frontend:**
   - `apps/web/src/lib/combo-engine.ts` + `/sales/pos`: evaluación en tiempo real (0 ms), badges `Combo` / `Activa combo`, precio original tachado, bloqueo de edición/descuento manual en líneas `REWARD`, franja de sugerencias con botón 1-clic o modal selector de candidatos, y avisos `cashOnly` en cobro/crédito.
   - `/credit-debit-notes/new`: badges de combo, alerta preventiva con botón *"Incluir artículos del combo"* y `DynamicKeyModal` (`OVERRIDE_COMBO_RETURN`).
-  - `/sales/combos`, `/sales/combos/new`, `/sales/combos/[id]` y `combo-form.tsx`: KPIs, tabs de estado, semáforo de rentabilidad, toggle rápido y simulador de rentabilidad en vivo.
+  - `/sales/combos`, `/sales/combos/new`, `/sales/combos/[id]` y `combo-form.tsx`: KPIs, tabs de estado, semáforo de rentabilidad, toggle rápido, fila clickeable para abrir el detalle (como `/sales/invoices`) y simulador de rentabilidad en vivo.
+  - **POS carrito expandido (`/sales/pos`):** al arrastrar el divisor y expandir el panel de cobro (`>= 480px`, por encima del ancho normal `420px`), las líneas del carrito muestran `código - nombre`; en el ancho por defecto siguen mostrando solo el nombre.
 - **Verificado en local:** `prisma validate` + `prisma generate` (v5.22.0), `node apps/api/src/modules/combos/combo-engine.check.ts` (**13/13 OK**), `tsc --noEmit` (API + Web), `nest build` y `next build` con 0 errores.
 
 ## 🖼️ Banners "Solo imagen" en Personalización de Tienda (2026-12-11, Sesión 204) — ✅ DESPLEGADO EN GRANDE (`ae280195`) + `trebol-shop` (`421e2ed`)

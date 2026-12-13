@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   ArrowRight,
@@ -157,6 +158,7 @@ function formatValidity(startsAt: string | null, endsAt: string | null): string 
 }
 
 export default function CombosPage() {
+  const router = useRouter();
   const [combos, setCombos] = useState<ComboListItem[]>([]);
   const [summary, setSummary] = useState<CombosSummary>(EMPTY_SUMMARY);
   const [loading, setLoading] = useState(true);
@@ -556,7 +558,8 @@ export default function CombosPage() {
                 return (
                   <tr
                     key={c.id}
-                    className={`hover:bg-slate-800/40 transition-colors ${
+                    onClick={() => router.push(`/sales/combos/${c.id}`)}
+                    className={`cursor-pointer hover:bg-slate-800/40 transition-colors ${
                       c.computedStatus === 'PAUSED' || c.computedStatus === 'EXPIRED'
                         ? 'opacity-75'
                         : ''
@@ -566,6 +569,7 @@ export default function CombosPage() {
                     <td className="px-4 py-3.5 max-w-[240px]">
                       <Link
                         href={`/sales/combos/${c.id}`}
+                        onClick={(e) => e.stopPropagation()}
                         className="font-semibold text-slate-100 hover:text-emerald-300 transition-colors block truncate"
                         title={c.name}
                       >
@@ -721,7 +725,10 @@ export default function CombosPage() {
                         <button
                           type="button"
                           disabled={togglingId === c.id}
-                          onClick={() => handleToggle(c)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggle(c);
+                          }}
                           title={c.isActive ? 'Pausar combo' : 'Activar combo'}
                           className={`p-1.5 rounded-lg border transition-colors disabled:opacity-50 ${
                             c.isActive
@@ -741,7 +748,10 @@ export default function CombosPage() {
                     </td>
 
                     {/* Acciones */}
-                    <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                    <td
+                      className="px-4 py-3.5 whitespace-nowrap text-right"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="inline-flex items-center justify-end gap-1">
                         <Link
                           href={`/sales/combos/${c.id}`}

@@ -762,8 +762,10 @@ export default function POSPage() {
   // Layout de escritorio: ancho del panel de cobro (arrastrable). El de productos ocupa el resto.
   const CHECKOUT_WIDTH_DEFAULT = 420;
   const CHECKOUT_WIDTH_MIN = 360;
+  const CHECKOUT_SHOW_CODE_MIN = 480;
   const [isLg, setIsLg] = useState(false);
   const [checkoutWidth, setCheckoutWidth] = useState(CHECKOUT_WIDTH_DEFAULT);
+  const showCartCode = isLg && checkoutWidth >= CHECKOUT_SHOW_CODE_MIN;
 
   // Ancho maximo del panel de cobro para dejar sitio al de productos (segun ventana).
   const checkoutMaxWidth = () => Math.min((typeof window !== 'undefined' ? window.innerWidth : 1440) - 380, 1100);
@@ -4813,7 +4815,18 @@ export default function POSPage() {
               >
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <p className="text-sm text-white line-clamp-2 leading-tight" title={item.name}>{item.name}</p>
+                    <p
+                      className="text-sm text-white line-clamp-2 leading-tight"
+                      title={item.code ? `${item.code} - ${item.name}` : item.name}
+                    >
+                      {showCartCode && item.code ? (
+                        <>
+                          <span className="font-mono text-xs text-slate-400">{item.code}</span>
+                          <span className="text-slate-500"> - </span>
+                        </>
+                      ) : null}
+                      {item.name}
+                    </p>
                     {isReward && (
                       <span
                         className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
