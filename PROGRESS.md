@@ -44,6 +44,25 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🏷️ Módulo de Combos y Promociones Emparejadas (2026-12-13, Sesión 205) — ⏳ LISTO EN GIT (PENDIENTE DE DEPLOY)
+- **Spec y plan:** `docs/superpowers/specs/2026-12-13-modulo-combos-design.md` y `docs/superpowers/plans/2026-12-13-modulo-combos.md`.
+- **BD (migración idempotente `20261213120000_combos_module` + `deploy/fix-schema.sql`):**
+  - Enums `ComboBenefitType` (`FIXED_PRICE` / `DISCOUNT_PCT`), `ComboItemRole` (`TRIGGER` / `REWARD`) y `DynamicKeyPerm.OVERRIDE_COMBO_RETURN`.
+  - Modelo `Combo` con emparejamiento flexible (productos específicos o categoría+subcategorías y/o marca), cantidades configurables (`triggerMinQty → rewardQty`, ej. 1 taladro → 3 mechas a \$1), vigencia date-only comparada con `caracasDateKey()`, prioridad, topes por factura y global (`maxTotalUses` / `usedCount`), `cashOnly` y `excludeGroupCompanies`.
+  - Opt-in `CompanyConfig.combosEnabled` (default `false`), trazabilidad completa en `InvoiceItem` (`comboId`, `comboName`, `comboRole`, `comboApplications`, `comboOriginalPriceUsd`, `comboOriginalPriceBs`) y `CreditDebitNoteItem.invoiceItemId`.
+- **Permisos y configuración:** permiso `'combos'` en `VALID_MODULES`, `MODULE_GROUPS` y `middleware.ts` (`['/sales/combos', ['combos']]`, asignable por rol o `extraModules`), toggle en `/config`, ítem `Combos` bajo `VENTAS` en `sidebar.tsx` (solo si `combosEnabled` + permiso `'combos'`), y etiqueta `OVERRIDE_COMBO_RETURN` en `/settings/dynamic-keys`.
+- **Motor puro y módulo API (`apps/api/src/modules/combos/`):**
+  - `combo-engine.ts` + `combo-engine.check.ts` (**13/13 pruebas unitarias pasando**): 1:1, 1:3 con división automática de líneas, categoría/subcategoría+marca, auto-emparejamiento, prioridad sin consumo falso, no-acumulación con descuentos/overrides manuales, piso fiscal \$0,01, topes, vigencia Caracas, sugerencias, `validateComboPartialReturn` y `computeComboMargin`.
+  - `CombosService` / `CombosController`: `GET /combos/active` (`@RequireModule('sales', 'combos')`), CRUD, `PATCH /combos/:id/toggle`, métricas agregadas de uso/ahorro, semáforo y simulador `POST /combos/preview-margin` con costo efectivo (brecha) e IVA fiscal/no fiscal.
+- **Facturas (`InvoicesService`) y NCV (`CreditDebitNotesService`):**
+  - Re-evaluación server-side en `create()`/`updateItems()` (fuente única de verdad; `duplicate()` aplica solo promos vigentes hoy); en `pay()`, validación `cashOnly` contra crédito y métodos `createsReceivable`, validación de stock agrupada por `productId` y consumo atómico de `usedCount` por `comboId` único.
+  - En NCV, atribución exacta de devueltos por `invoiceItemId` (con fallback legado por `productId` en `create()`, `getInvoiceReturnSummary()`, `post()` y `remove()`), más bloqueo suave `COMBO_PARTIAL_RETURN` autorizable con `OVERRIDE_COMBO_RETURN`.
+- **Frontend:**
+  - `apps/web/src/lib/combo-engine.ts` + `/sales/pos`: evaluación en tiempo real (0 ms), badges `Combo` / `Activa combo`, precio original tachado, bloqueo de edición/descuento manual en líneas `REWARD`, franja de sugerencias con botón 1-clic o modal selector de candidatos, y avisos `cashOnly` en cobro/crédito.
+  - `/credit-debit-notes/new`: badges de combo, alerta preventiva con botón *"Incluir artículos del combo"* y `DynamicKeyModal` (`OVERRIDE_COMBO_RETURN`).
+  - `/sales/combos`, `/sales/combos/new`, `/sales/combos/[id]` y `combo-form.tsx`: KPIs, tabs de estado, semáforo de rentabilidad, toggle rápido y simulador de rentabilidad en vivo.
+- **Verificado en local:** `prisma validate` + `prisma generate` (v5.22.0), `node apps/api/src/modules/combos/combo-engine.check.ts` (**13/13 OK**), `tsc --noEmit` (API + Web), `nest build` y `next build` con 0 errores.
+
 ## 🖼️ Banners "Solo imagen" en Personalización de Tienda (2026-12-11, Sesión 204) — ✅ DESPLEGADO EN GRANDE (`ae280195`) + `trebol-shop` (`421e2ed`)
 - **Deploy 2026-12-11 (noche) en empresa grande (`134.209.164.59`, `ae280195`) + `trebol-shop` (`421e2ed` → Vercel):** migración `20261211170000_store_banner_image_only` aplicada, schema auditado OK, API + Web reconstruidos y online (`/health` OK), `StoreBanner.imageOnly` verificado en `trinity_db`.
 - **Problema:** Cuando se sube un banner con su propio diseño y texto (ej. promo Cashea), la validación de Trinity exigía título obligatorio y la tienda (`trebol-shop`) superponía título, subtítulo, botones (`Ver catálogo completo →`) y una capa oscura (`bg-black/55`) encima de la imagen.

@@ -114,6 +114,7 @@ interface CompanyConfig {
   useScanDispatch: boolean;
   useAlmacenOps: boolean;
   bancosEnabled: boolean;
+  combosEnabled: boolean;
   defaultCustomerId: string;
   retentionProvidencia: string;
   retentionNextNumber: number;
@@ -160,6 +161,7 @@ export default function ConfigPage() {
     useScanDispatch: false,
     useAlmacenOps: false,
     bancosEnabled: false,
+    combosEnabled: false,
     defaultCustomerId: '',
     retentionProvidencia: 'SNAT/2025/000054',
     retentionNextNumber: 1,
@@ -331,6 +333,7 @@ export default function ConfigPage() {
           useScanDispatch: data.useScanDispatch ?? false,
           useAlmacenOps: data.useAlmacenOps ?? false,
           bancosEnabled: data.bancosEnabled ?? false,
+          combosEnabled: data.combosEnabled ?? false,
           defaultCustomerId: data.defaultCustomerId || '',
           retentionProvidencia: data.retentionProvidencia || 'SNAT/2025/000054',
           retentionNextNumber: data.retentionNextNumber ?? 1,
@@ -428,6 +431,7 @@ export default function ConfigPage() {
           useScanDispatch: config.useScanDispatch,
           useAlmacenOps: config.useAlmacenOps,
           bancosEnabled: config.bancosEnabled,
+          combosEnabled: config.combosEnabled,
           defaultCustomerId: config.defaultCustomerId || null,
           retentionProvidencia: config.retentionProvidencia,
           retentionNextNumber: Number(config.retentionNextNumber),
@@ -1224,6 +1228,18 @@ export default function ConfigPage() {
                 <div>
                   <span className="text-sm text-white">Campaña de WhatsApp</span>
                   <p className="text-xs text-slate-500">Muestra Ventas &gt; Campaña WhatsApp. Ademas, cada usuario necesita el permiso &quot;Campaña de WhatsApp&quot; (Usuarios &gt; Modulos extra)</p>
+                </div>
+              </label>
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.combosEnabled}
+                  onChange={(e) => handleChange('combosEnabled', e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
+                />
+                <div>
+                  <span className="text-sm text-white">Combos y promociones emparejadas</span>
+                  <p className="text-xs text-slate-500">Permite configurar reglas de venta cruzada en Ventas → Combos y aplicarlas automáticamente en el POS</p>
                 </div>
               </label>
               <label className="flex items-center gap-3 cursor-pointer">

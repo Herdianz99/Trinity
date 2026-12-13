@@ -11,13 +11,19 @@ import { syncExhibitionAfterSale } from '../../common/exhibition-sync';
 import { PrismaService } from '../../prisma/prisma.service';
 import { resolveBregaPct, effectiveCost } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
-import { CreateInvoiceDto } from './dto/create-invoice.dto';
+import { CreateInvoiceDto, CreateInvoiceItemDto } from './dto/create-invoice.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
 import { UpdatePaymentMethodsDto } from './dto/update-payment-methods.dto';
 import { UserRole } from '@prisma/client';
 import { caracasDateKey, caracasDayStart, caracasDayEnd } from '../../common/timezone';
 import { normalizeCustomerName } from '../../common/normalize-text';
 import { buildPrintAreaGroups } from '../print-jobs/print-area-grouping';
+import { CombosService } from '../combos/combos.service';
+import {
+  ComboCartInput,
+  ComboResolvedItem,
+  evaluateCombos,
+} from '../combos/combo-engine';
 
 export const LOCK_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -42,7 +48,91 @@ const IVA_RATES: Record<string, number> = {
 
 @Injectable()
 export class InvoicesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly combosService: CombosService,
+  ) {}
+
+  private async resolveInvoiceItemsWithCombos(
+    dtoItems: CreateInvoiceItemDto[],
+    productMap: Map<
+      string,
+      {
+        id: string;
+        categoryId: string | null;
+        brandId: string | null;
+        priceDetal: number;
+      }
+    >,
+    config: { combosEnabled?: boolean | null } | null,
+    customerId: string | null,
+  ): Promise<ComboResolvedItem[]> {
+    if (!config?.combosEnabled) {
+      return dtoItems.map((item) => {
+        const product = productMap.get(item.productId)!;
+        const priceOverridden = Boolean(
+          item.priceOverridden ||
+            (item.unitPrice != null && Math.abs(item.unitPrice - product.priceDetal) > 0.001),
+        );
+        return {
+          productId: item.productId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice ?? product.priceDetal,
+          discountPct: item.discountPct || 0,
+          priceOverridden,
+          comboId: null,
+          comboName: null,
+          comboRole: null,
+          comboApplications: null,
+          comboOriginalPriceUsd: null,
+        };
+      });
+    }
+
+    const isGroupCompany = customerId
+      ? (
+          await this.prisma.customer.findUnique({
+            where: { id: customerId },
+            select: { isGroupCompany: true },
+          })
+        )?.isGroupCompany ?? false
+      : false;
+
+    const { combos, categoryParentMap } = await this.combosService.getActiveRulesForEvaluation();
+
+    const inputs: ComboCartInput[] = dtoItems.map((item) => {
+      const product = productMap.get(item.productId)!;
+      // Solo tratar un unitPrice distinto a priceDetal como override manual si priceOverridden es true
+      // (o si no llegó el flag, p.ej. createFromOnlineOrder). Si el POS envía priceOverridden: false
+      // y discountPct: 0, el motor recalcula combos usando product.priceDetal.
+      const isManualPriceOverride =
+        item.priceOverridden === true ||
+        (item.priceOverridden === undefined &&
+          item.unitPrice != null &&
+          Math.abs(item.unitPrice - product.priceDetal) > 0.001);
+
+      return {
+        productId: item.productId,
+        categoryId: product.categoryId,
+        brandId: product.brandId,
+        priceDetal: product.priceDetal,
+        quantity: item.quantity,
+        unitPrice: isManualPriceOverride
+          ? (item.unitPrice ?? product.priceDetal)
+          : product.priceDetal,
+        discountPct: item.discountPct || 0,
+        priceOverridden: isManualPriceOverride,
+      };
+    });
+
+    const { resolvedItems } = evaluateCombos(inputs, combos, {
+      todayKey: caracasDateKey(),
+      isGroupCompany,
+      categoryParentMap,
+    });
+
+    return resolvedItems;
+  }
 
   async findAll(filters: {
     status?: string;
@@ -375,20 +465,31 @@ export class InvoicesService {
 
     const productMap = new Map(products.map((p) => [p.id, p]));
 
+    for (const item of dto.items) {
+      const product = productMap.get(item.productId);
+      if (!product) throw new BadRequestException(`Producto ${item.productId} no encontrado`);
+      if (!product.isActive) throw new BadRequestException(`El producto "${product.name}" esta desactivado y no se puede facturar`);
+      if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
+    }
+
+    const resolvedItems = await this.resolveInvoiceItemsWithCombos(
+      dto.items,
+      productMap,
+      config,
+      customerId,
+    );
+
     let subtotalUsd = 0;
     let subtotalBsAccum = 0;
     let ivaBsAccum = 0;
     const ivaBreakdown: Record<string, number> = {};
     const itemsData: any[] = [];
 
-    for (const item of dto.items) {
-      const product = productMap.get(item.productId);
-      if (!product) throw new BadRequestException(`Producto ${item.productId} no encontrado`);
-      if (!product.isActive) throw new BadRequestException(`El producto "${product.name}" esta desactivado y no se puede facturar`);
-      if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
+    for (const resolved of resolvedItems) {
+      const product = productMap.get(resolved.productId)!;
 
       // priceDetal already includes IVA — extract base price using original product rate
-      const priceWithIva = item.unitPrice ?? product.priceDetal;
+      const priceWithIva = resolved.unitPrice ?? product.priceDetal;
       // La maquina fiscal rechaza lineas en 0 -> no permitir precio 0 en la factura
       if (priceWithIva == null || priceWithIva <= 0) {
         throw new BadRequestException(`El articulo "${product.name}" no puede facturarse con precio 0 (la maquina fiscal lo rechaza). Configurale un precio.`);
@@ -402,14 +503,14 @@ export class InvoicesService {
       const baseUnitPrice = priceWithIva / ivaMultiplier;
 
       // Apply line discount
-      const discountPct = item.discountPct || 0;
+      const discountPct = resolved.discountPct || 0;
       // Descuento maximo permitido: 90%
       if (discountPct > 90) {
         throw new BadRequestException(`El descuento maximo permitido es 90% (articulo "${product.name}").`);
       }
       const discountMultiplier = 1 - discountPct / 100;
       const discountedBasePrice = baseUnitPrice * discountMultiplier;
-      const lineSubtotal = discountedBasePrice * item.quantity;
+      const lineSubtotal = discountedBasePrice * resolved.quantity;
       const ivaAmount = lineSubtotal * ivaRate;
 
       // Bs driven: calculate from Bs subtotal to match fiscal printer
@@ -429,6 +530,10 @@ export class InvoicesService {
       });
       const costUsd = effectiveCost(product.costUsd, bregaPct);
       const costBs = Math.round(costUsd * rate.rate * 100) / 100;
+      const comboOriginalPriceBs =
+        resolved.comboOriginalPriceUsd != null
+          ? Math.round(resolved.comboOriginalPriceUsd * rate.rate * 100) / 100
+          : null;
 
       subtotalUsd += lineSubtotal;
       subtotalBsAccum += lineSubtotalBs;
@@ -438,7 +543,7 @@ export class InvoicesService {
       itemsData.push({
         productId: product.id,
         productName: product.name,
-        quantity: item.quantity,
+        quantity: resolved.quantity,
         unitPrice: baseUnitPrice,
         ivaType: product.ivaType,
         ivaAmount,
@@ -451,8 +556,14 @@ export class InvoicesService {
         discountPct,
         costUsd,
         costBs,
-        priceOverridden: item.priceOverridden || (item.unitPrice != null && Math.abs(item.unitPrice - product.priceDetal) > 0.001),
+        priceOverridden: resolved.comboRole === 'REWARD' ? false : resolved.priceOverridden,
         wasOnSale: product.isOnSale, // snapshot: el reporte de ofertas vendidas no depende de la marca actual
+        comboId: resolved.comboId,
+        comboName: resolved.comboName,
+        comboRole: resolved.comboRole,
+        comboApplications: resolved.comboApplications,
+        comboOriginalPriceUsd: resolved.comboOriginalPriceUsd,
+        comboOriginalPriceBs,
       });
     }
 
@@ -753,11 +864,40 @@ export class InvoicesService {
       }
     }
 
+    // Validación cashOnly para combos aplicados (líneas REWARD)
+    const rewardComboIds = [
+      ...new Set(
+        invoice.items
+          .filter((item) => item.comboId && item.comboRole === 'REWARD')
+          .map((item) => item.comboId!),
+      ),
+    ];
+    if (rewardComboIds.length > 0) {
+      const hasFinancingPayment = dto.payments.some(
+        (p) =>
+          (p.amountUsd > 0 || p.amountBs > 0) &&
+          methodMap.get(p.methodId)?.createsReceivable === true,
+      );
+      if (dto.isCredit || hasFinancingPayment) {
+        const appliedCombos = await this.prisma.combo.findMany({
+          where: { id: { in: rewardComboIds } },
+          select: { id: true, name: true, cashOnly: true },
+        });
+        const cashOnlyCombo = appliedCombos.find((c) => c.cashOnly);
+        if (cashOnlyCombo) {
+          throw new BadRequestException(
+            `El combo "${cashOnlyCombo.name}" aplica solo para ventas de contado (no aplica para crédito ni financiamiento como Cashea/Crediagro).`,
+          );
+        }
+      }
+    }
+
     // Stock validation: if allowNegativeStock is false, check stock before proceeding.
     // Excepcion: si el POS marca negativeStockAuthorized, un supervisor ya autorizo la
     // venta en negativo con su clave dinamica (SELL_NEGATIVE_STOCK) al agregar el producto.
+    // Agrupado por productId para que líneas divididas (ej. combo REWARD + normal) no burlen el control.
     if (config && config.allowNegativeStock === false && !dto.negativeStockAuthorized) {
-      const productIds = invoice.items.map(i => i.productId);
+      const productIds = [...new Set(invoice.items.map(i => i.productId))];
       const stocks = await this.prisma.stock.findMany({
         where: { productId: { in: productIds }, warehouseId: warehouseId! },
         include: { product: { select: { name: true, saleUnit: true } } },
@@ -772,13 +912,22 @@ export class InvoicesService {
       });
       const serviceIds = new Set(serviceProducts.map(p => p.id));
 
-      const insufficientItems: string[] = [];
+      const qtyByProduct = new Map<string, { qty: number; name: string }>();
       for (const item of invoice.items) {
         if (serviceIds.has(item.productId)) continue;
-        const stockRecord = stockMap.get(item.productId);
+        const prev = qtyByProduct.get(item.productId);
+        qtyByProduct.set(item.productId, {
+          qty: (prev?.qty || 0) + item.quantity,
+          name: prev?.name || item.productName,
+        });
+      }
+
+      const insufficientItems: string[] = [];
+      for (const [productId, req] of qtyByProduct.entries()) {
+        const stockRecord = stockMap.get(productId);
         const available = stockRecord?.quantity ?? 0;
-        if (available < item.quantity) {
-          const name = stockRecord?.product?.name || item.productName;
+        if (available < req.qty) {
+          const name = stockRecord?.product?.name || req.name;
           const unit = stockRecord?.product?.saleUnit || 'und';
           insufficientItems.push(`Stock insuficiente para '${name}'. Stock disponible: ${available} ${unit}`);
         }
@@ -1017,6 +1166,28 @@ export class InvoicesService {
 
     // Execute everything in transaction
     const result = await this.prisma.$transaction(async (tx) => {
+      // Consumo atómico de cupo global (usedCount) por cada combo único aplicado (una sola vez por comboId)
+      const comboAppsById = new Map<string, number>();
+      for (const item of invoice.items) {
+        if (item.comboId && item.comboRole === 'REWARD' && !comboAppsById.has(item.comboId)) {
+          comboAppsById.set(item.comboId, item.comboApplications || 1);
+        }
+      }
+      const sortedComboApps = [...comboAppsById.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (const [comboId, apps] of sortedComboApps) {
+        const updated = await tx.$executeRaw`
+          UPDATE "Combo"
+          SET "usedCount" = "usedCount" + ${apps}, "updatedAt" = NOW()
+          WHERE id = ${comboId}
+            AND ("maxTotalUses" IS NULL OR "usedCount" + ${apps} <= "maxTotalUses")
+        `;
+        if (updated === 0) {
+          throw new BadRequestException(
+            'Uno de los combos de esta pre-factura alcanzó su cupo máximo. Edita la pre-factura para recalcular precios.',
+          );
+        }
+      }
+
       // Generate correlative number with SELECT FOR UPDATE on Serie
       // Las facturas usan su propio contador (lastInvoiceNumber), independiente de las notas
       const seriesRows = await tx.$queryRaw<any[]>`
@@ -1617,20 +1788,31 @@ export class InvoicesService {
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
 
+    for (const item of dto.items) {
+      const product = productMap.get(item.productId);
+      if (!product) throw new BadRequestException(`Producto ${item.productId} no encontrado`);
+      if (!product.isActive) throw new BadRequestException(`El producto "${product.name}" esta desactivado y no se puede facturar`);
+      if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
+    }
+
+    const resolvedItems = await this.resolveInvoiceItemsWithCombos(
+      dto.items,
+      productMap,
+      config,
+      customerId,
+    );
+
     let subtotalUsd = 0;
     let subtotalBsAccum = 0;
     let ivaBsAccum = 0;
     const ivaBreakdown: Record<string, number> = {};
     const itemsData: any[] = [];
 
-    for (const item of dto.items) {
-      const product = productMap.get(item.productId);
-      if (!product) throw new BadRequestException(`Producto ${item.productId} no encontrado`);
-      if (!product.isActive) throw new BadRequestException(`El producto "${product.name}" esta desactivado y no se puede facturar`);
-      if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
+    for (const resolved of resolvedItems) {
+      const product = productMap.get(resolved.productId)!;
 
       // priceDetal already includes IVA — extract base price using original product rate
-      const priceWithIva = item.unitPrice ?? product.priceDetal;
+      const priceWithIva = resolved.unitPrice ?? product.priceDetal;
       // La maquina fiscal rechaza lineas en 0 -> no permitir precio 0 en la factura
       if (priceWithIva == null || priceWithIva <= 0) {
         throw new BadRequestException(`El articulo "${product.name}" no puede facturarse con precio 0 (la maquina fiscal lo rechaza). Configurale un precio.`);
@@ -1642,14 +1824,14 @@ export class InvoicesService {
       const baseUnitPrice = priceWithIva / ivaMultiplier;
 
       // Apply line discount
-      const discountPct = item.discountPct || 0;
+      const discountPct = resolved.discountPct || 0;
       // Descuento maximo permitido: 90%
       if (discountPct > 90) {
         throw new BadRequestException(`El descuento maximo permitido es 90% (articulo "${product.name}").`);
       }
       const discountMultiplier = 1 - discountPct / 100;
       const discountedBasePrice = baseUnitPrice * discountMultiplier;
-      const lineSubtotal = discountedBasePrice * item.quantity;
+      const lineSubtotal = discountedBasePrice * resolved.quantity;
       const ivaAmount = lineSubtotal * ivaRate;
 
       // Bs driven: calculate from Bs subtotal to match fiscal printer
@@ -1666,6 +1848,10 @@ export class InvoicesService {
       });
       const costUsd = effectiveCost(product.costUsd, bregaPct);
       const costBs = Math.round(costUsd * rate.rate * 100) / 100;
+      const comboOriginalPriceBs =
+        resolved.comboOriginalPriceUsd != null
+          ? Math.round(resolved.comboOriginalPriceUsd * rate.rate * 100) / 100
+          : null;
 
       subtotalUsd += lineSubtotal;
       subtotalBsAccum += lineSubtotalBs;
@@ -1675,7 +1861,7 @@ export class InvoicesService {
       itemsData.push({
         productId: product.id,
         productName: product.name,
-        quantity: item.quantity,
+        quantity: resolved.quantity,
         unitPrice: baseUnitPrice,
         ivaType: effectiveIvaType,
         ivaAmount,
@@ -1688,8 +1874,14 @@ export class InvoicesService {
         discountPct,
         costUsd,
         costBs,
-        priceOverridden: item.priceOverridden || (item.unitPrice != null && Math.abs(item.unitPrice - product.priceDetal) > 0.001),
+        priceOverridden: resolved.comboRole === 'REWARD' ? false : resolved.priceOverridden,
         wasOnSale: product.isOnSale, // snapshot: el reporte de ofertas vendidas no depende de la marca actual
+        comboId: resolved.comboId,
+        comboName: resolved.comboName,
+        comboRole: resolved.comboRole,
+        comboApplications: resolved.comboApplications,
+        comboOriginalPriceUsd: resolved.comboOriginalPriceUsd,
+        comboOriginalPriceBs,
       });
     }
 

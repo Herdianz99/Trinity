@@ -22,6 +22,7 @@ const ROUTE_PERMISSION_MAP: [string, string[]][] = [
   ['/quotations', ['sales']],
   ['/sales/pedidos-clientes', ['pedidos-clientes']],
   ['/sales/campana-whatsapp', ['campana-whatsapp']],
+  ['/sales/combos', ['combos']],
   ['/sales', ['sales']],
   ['/catalog', ['catalog']],
   // Paginas de inventario de SOLO CONSULTA: tambien las puede ver 'inventory-consult'

@@ -92,6 +92,8 @@ interface MenuItem {
   clientPortalOnly?: boolean;
   // Solo visible si la empresa activó la campaña de WhatsApp (whatsappCampaignEnabled).
   whatsappCampaignOnly?: boolean;
+  // Solo visible si la empresa activó el módulo de combos (combosEnabled).
+  combosOnly?: boolean;
   // Exige SU permiso propio aunque el usuario tenga el de la sección.
   strictPermission?: boolean;
   // Solo visible para ADMIN.
@@ -120,6 +122,7 @@ const menuSections: MenuSection[] = [
       { label: 'Notas Cr/Db', href: '/credit-debit-notes?scope=sale', icon: <FileX2 size={18} /> },
       { label: 'Retenciones clientes', href: '/sales/customer-retentions', icon: <Shield size={18} /> },
       { label: 'Clientes', href: '/sales/customers', icon: <UserCheck size={18} /> },
+      { label: 'Combos', href: '/sales/combos', icon: <Tags size={18} />, permission: 'combos', combosOnly: true, strictPermission: true },
       { label: 'Campaña WhatsApp', href: '/sales/campana-whatsapp', icon: <MessageCircle size={18} />, permission: 'campana-whatsapp', whatsappCampaignOnly: true, strictPermission: true },
     ],
   },
@@ -448,6 +451,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   const [almacenOpsOn, setAlmacenOpsOn] = useState(false);
   const [clientPortalOn, setClientPortalOn] = useState(false);
   const [whatsappCampaignOn, setWhatsappCampaignOn] = useState(false);
+  const [combosOn, setCombosOn] = useState(false);
   const [clientOrdersUnseen, setClientOrdersUnseen] = useState(0);
   // Pedidos de la tienda online "Por verificar" (lo cuenta OnlineOrdersAlert, que además avisa).
   const [onlineOrdersPending, setOnlineOrdersPending] = useState(0);
@@ -477,7 +481,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   useEffect(() => {
     fetch('/api/proxy/config')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); })
+      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); setCombosOn(!!d?.combosEnabled); })
       .catch(() => {});
   }, []);
 
@@ -569,7 +573,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
     const gate = (items: MenuItem[]) =>
       items.filter((it) =>
         (!it.integrationOnly || integrationOn) && (!it.scanDispatchOnly || scanDispatchOn) && (!it.almacenOpsOnly || almacenOpsOn) &&
-        (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) &&
+        (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) &&
         (!it.strictPermission || (!!it.permission && hasPermission(permissions, it.permission))) &&
         (!it.adminOnly || user?.role === 'ADMIN'));
     if (section.key === 'settings' || section.key === 'reports') return gate(section.items);

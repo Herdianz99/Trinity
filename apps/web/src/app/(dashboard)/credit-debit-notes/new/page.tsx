@@ -2,8 +2,9 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ArrowLeft, FileX2, Loader2, Save, CheckCircle, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, FileX2, Loader2, Save, CheckCircle, AlertTriangle, Tag } from 'lucide-react';
 import { fmtRate } from '@/lib/format';
+import DynamicKeyModal from '@/components/dynamic-key-modal';
 
 interface ReturnSummaryItem {
   itemId: string;
@@ -27,6 +28,11 @@ interface InvoiceItem {
   ivaType: string;
   ivaAmount: number;
   totalUsd: number;
+  comboId?: string | null;
+  comboName?: string | null;
+  comboRole?: 'TRIGGER' | 'REWARD' | null;
+  comboApplications?: number | null;
+  comboOriginalPriceUsd?: number | null;
 }
 
 interface POItem {
@@ -104,6 +110,11 @@ export default function NewCreditDebitNotePage() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   });
   const [supplierDocNumber, setSupplierDocNumber] = useState('');
+  const [comboAuthModal, setComboAuthModal] = useState<{
+    open: boolean;
+    andPost: boolean;
+    message: string;
+  }>({ open: false, andPost: false, message: '' });
 
   const isSale = ['NCV', 'NDV'].includes(noteType);
   // El motivo (lista de motivos de devolución) solo aplica a la DEVOLUCIÓN de mercancía;
@@ -257,7 +268,106 @@ export default function NewCreditDebitNotePage() {
 
   const currentTotal = origin === 'MERCHANDISE' ? merchandiseTotal.total : manualTotal;
 
-  async function handleSubmit(andPost: boolean) {
+  // Detección preventiva en cliente: si el usuario seleccionó devolver unidades de un TRIGGER
+  // y dejó unidades REWARD disponibles del mismo combo sin seleccionar, advertir y ofrecer
+  // incluirlos en 1 clic.
+  const comboReturnWarnings = (() => {
+    if (!isSalesReturn || !parentDoc?.items?.length) return [];
+    const byCombo: Record<string, InvoiceItem[]> = {};
+    for (const item of parentDoc.items) {
+      if (!item.comboId || !item.comboRole) continue;
+      if (!byCombo[item.comboId]) byCombo[item.comboId] = [];
+      byCombo[item.comboId].push(item);
+    }
+
+    const getAvailable = (item: InvoiceItem) => {
+      const summary = returnSummary.find((s) => s.itemId === item.id);
+      return summary ? summary.availableQty : item.quantity;
+    };
+
+    const warnings: Array<{
+      comboId: string;
+      comboName: string;
+      excessRewardQty: number;
+      savingsUsd: number;
+    }> = [];
+
+    for (const [comboId, group] of Object.entries(byCombo)) {
+      const triggers = group.filter((i) => i.comboRole === 'TRIGGER');
+      const rewards = group.filter((i) => i.comboRole === 'REWARD');
+      if (triggers.length === 0 || rewards.length === 0) continue;
+
+      const selectedTriggerQty = triggers.reduce((s, i) => s + (selectedItems[i.id] || 0), 0);
+      if (selectedTriggerQty <= 0) continue;
+
+      const unselectedRewards = rewards
+        .map((item) => {
+          const avail = getAvailable(item);
+          const sel = selectedItems[item.id] || 0;
+          const remQty = Math.max(0, Math.round((avail - sel) * 100) / 100);
+          const ivaRate = getIvaRate(item.ivaType);
+          const baseUnit = item.unitPriceWithoutIva || item.unitPrice / (1 + ivaRate);
+          const unitWithIva = baseUnit * (1 - (item.discountPct || 0) / 100) * (1 + ivaRate);
+          const unitSavings = Math.max(0, (item.comboOriginalPriceUsd ?? unitWithIva) - unitWithIva);
+          return { item, remQty, unitSavings };
+        })
+        .filter((r) => r.remQty > 0.0001);
+
+      const totalRemReward = unselectedRewards.reduce((s, r) => s + r.remQty, 0);
+      if (totalRemReward <= 0.0001) continue;
+
+      const apps = group.find((i) => (i.comboApplications ?? 0) > 0)?.comboApplications || 1;
+      const origTrig = triggers.reduce((s, i) => s + i.quantity, 0);
+      const origRew = rewards.reduce((s, i) => s + i.quantity, 0);
+      const remTrig = triggers.reduce(
+        (s, i) => s + Math.max(0, getAvailable(i) - (selectedItems[i.id] || 0)),
+        0,
+      );
+      const trigPerApp = origTrig > 0 ? origTrig / apps : 1;
+      const remApps = Math.floor(remTrig / trigPerApp + 1e-9);
+      const rewPerApp = origRew > 0 ? origRew / apps : 1;
+      const maxAllowedRew = Math.round(remApps * rewPerApp * 100) / 100;
+
+      if (totalRemReward > maxAllowedRew + 0.0001) {
+        const excessRewardQty = Math.round((totalRemReward - maxAllowedRew) * 100) / 100;
+        let left = excessRewardQty;
+        let savingsUsd = 0;
+        for (const r of unselectedRewards) {
+          if (left <= 0) break;
+          const take = Math.min(r.remQty, left);
+          savingsUsd += take * r.unitSavings;
+          left = Math.round((left - take) * 100) / 100;
+        }
+        warnings.push({
+          comboId,
+          comboName: group[0].comboName || 'Combo',
+          excessRewardQty,
+          savingsUsd: Math.round(savingsUsd * 100) / 100,
+        });
+      }
+    }
+
+    return warnings;
+  })();
+
+  function includeComboRewards(comboId: string) {
+    if (!parentDoc?.items) return;
+    setSelectedItems((prev) => {
+      const next = { ...prev };
+      for (const item of parentDoc.items!) {
+        if (item.comboId === comboId && item.comboRole === 'REWARD') {
+          const summary = returnSummary.find((s) => s.itemId === item.id);
+          const availableQty = summary ? summary.availableQty : item.quantity;
+          if (availableQty > 0) {
+            next[item.id] = availableQty;
+          }
+        }
+      }
+      return next;
+    });
+  }
+
+  async function handleSubmit(andPost: boolean, comboReturnAuthorized = false) {
     // Recordatorio (no bloqueante) si es nota de compra y falta el N° del proveedor
     if (!isSale && !supplierDocNumber.trim()) {
       const ok = window.confirm(
@@ -291,6 +401,7 @@ export default function NewCreditDebitNotePage() {
         motivo: isSalesReturn ? motivo : undefined,
         date: noteDate || undefined,
         supplierDocNumber: !isSale && supplierDocNumber.trim() ? supplierDocNumber.trim() : undefined,
+        comboReturnAuthorized: comboReturnAuthorized || undefined,
       };
 
       const res = await fetch('/api/proxy/credit-debit-notes', {
@@ -300,6 +411,14 @@ export default function NewCreditDebitNotePage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
+        if (err.code === 'COMBO_PARTIAL_RETURN' && !comboReturnAuthorized) {
+          setComboAuthModal({
+            open: true,
+            andPost,
+            message: err.message || 'Esta devolución rompe un combo y requiere autorización con clave dinámica.',
+          });
+          return;
+        }
         throw new Error(err.message || 'Error al crear la nota');
       }
       const created = await res.json();
@@ -397,6 +516,37 @@ export default function NewCreditDebitNotePage() {
         </div>
       )}
 
+      {/* Alerta preventiva por devolución parcial que rompe un combo */}
+      {comboReturnWarnings.length > 0 && (
+        <div className="space-y-2">
+          {comboReturnWarnings.map((w) => (
+            <div
+              key={w.comboId}
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg border bg-red-500/10 border-red-500/30 text-red-300"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={20} className="shrink-0 text-red-400 mt-0.5" />
+                <div className="text-sm">
+                  <p className="font-medium text-red-300">
+                    Esta devolución rompe el combo &ldquo;{w.comboName}&rdquo;
+                  </p>
+                  <p className="text-xs text-red-400/90 mt-0.5">
+                    Quedan {w.excessRewardQty} und. promocional(es) sin devolver (diferencia $ {fmt(w.savingsUsd)}). Incluye los artículos del combo o autoriza con clave dinámica al guardar.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => includeComboRewards(w.comboId)}
+                className="shrink-0 px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-500/40 text-red-200 text-xs font-medium transition-colors"
+              >
+                Incluir artículos del combo
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Devolver completa vs parcial (solo mercancia) */}
       {origin === 'MERCHANDISE' && (
         <div className="flex items-center gap-2">
@@ -453,7 +603,32 @@ export default function NewCreditDebitNotePage() {
                       <p className="text-white font-mono">{item.productCode || '—'}</p>
                       <p className="text-xs text-slate-500 font-mono">{item.supplierRef || '—'}</p>
                     </td>
-                    <td className="px-4 py-3 text-white">{item.productName}</td>
+                    <td className="px-4 py-3 text-white">
+                      <div>{item.productName}</div>
+                      {item.comboId && item.comboRole === 'TRIGGER' && (
+                        <div className="mt-1">
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-blue-500/30 bg-blue-500/10 text-blue-400">
+                            <Tag size={11} />
+                            Detonante: {item.comboName || 'Combo'}
+                          </span>
+                        </div>
+                      )}
+                      {item.comboId && item.comboRole === 'REWARD' && (
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                            <Tag size={11} />
+                            Combo: {item.comboName || 'Combo'}
+                          </span>
+                          {item.comboOriginalPriceUsd != null && (
+                            <span className="text-[11px] font-mono text-slate-400">
+                              <span className="line-through text-slate-500">$ {fmt(item.comboOriginalPriceUsd)}</span>
+                              {' → '}
+                              <span className="text-emerald-400">$ {fmt(unitPrice * (1 + getIvaRate(item.ivaType)))}</span>
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className="px-4 py-3 text-right text-slate-300">{item.quantity}</td>
                     <td className="px-4 py-3 text-center">
                       {isFullyReturned ? (
@@ -685,6 +860,24 @@ export default function NewCreditDebitNotePage() {
           </div>
         </div>
       </div>
+      <DynamicKeyModal
+        isOpen={comboAuthModal.open}
+        onClose={() => setComboAuthModal((prev) => ({ ...prev, open: false }))}
+        onAuthorized={() => {
+          const shouldPost = comboAuthModal.andPost;
+          setComboAuthModal({ open: false, andPost: false, message: '' });
+          handleSubmit(shouldPost, true);
+        }}
+        permission="OVERRIDE_COMBO_RETURN"
+        title="Autorizar devolución parcial de combo"
+        description={
+          comboAuthModal.message ||
+          'Esta devolución rompe un combo promocional. Ingresa la clave de supervisor para autorizarla.'
+        }
+        entityType="Invoice"
+        entityId={invoiceId || undefined}
+        action={`Devolución parcial de combo en factura ${parentDoc?.number || invoiceId}`}
+      />
     </div>
   );
 }

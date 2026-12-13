@@ -32,7 +32,18 @@ import {
   AlertTriangle,
   Store,
   ShoppingBag,
+  Sparkles,
+  Tag,
 } from 'lucide-react';
+import {
+  evaluateCombos,
+  localTodayKey,
+  computePromoPrice,
+  type ComboRule,
+  type ComboCartInput,
+  type AppliedComboSummary,
+  type ComboSuggestion,
+} from '@/lib/combo-engine';
 import { useNavGuard } from '@/components/nav-guard';
 import SeniatModal from '@/components/seniat-modal';
 import { LostSaleModal } from '@/components/lost-sale-modal';
@@ -87,7 +98,20 @@ const DOC_TYPES = ['V', 'E', 'J', 'G', 'C', 'P'];
 const fmtBs = (n: number) =>
   (n || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+interface PosRewardProduct {
+  id: string;
+  code: string;
+  name: string;
+  priceDetal: number;
+  ivaType: string;
+  categoryId: string | null;
+  brandId: string | null;
+  isService: boolean;
+  stock: number;
+}
+
 interface CartItem {
+  lineKey: string; // clave única por línea (soporta líneas divididas REWARD + normal del mismo productId)
   productId: string;
   code: string;
   name: string;
@@ -100,6 +124,225 @@ interface CartItem {
   discountPct: number;
   authorizedNegative?: boolean; // línea sin stock autorizada por supervisor (clave dinámica)
   isService?: boolean; // los servicios no manejan inventario (no se avisan por stock)
+  categoryId?: string | null;
+  brandId?: string | null;
+  comboId?: string | null;
+  comboName?: string | null;
+  comboRole?: 'TRIGGER' | 'REWARD' | null;
+  comboOriginalPriceUsd?: number | null;
+}
+
+interface CartEvalState {
+  items: CartItem[];
+  appliedCombos: AppliedComboSummary[];
+  suggestions: ComboSuggestion[];
+}
+
+interface ComboEvalOpts {
+  enabled: boolean;
+  combos: ComboRule[];
+  categoryParentMap: Map<string, string | null>;
+  isGroupCompany: boolean;
+}
+
+function roundQty2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEvalState {
+  const validItems = rawItems.filter((i) => i.quantity > 0);
+  if (validItems.length === 0) {
+    return { items: [], appliedCombos: [], suggestions: [] };
+  }
+
+  if (!opts.enabled || opts.combos.length === 0) {
+    const seqByPrefix = new Map<string, number>();
+    const normalByProduct = new Map<string, CartItem>();
+    const ordered: CartItem[] = [];
+
+    for (const item of validItems) {
+      const isManual = item.priceOverridden || (item.discountPct || 0) > 0;
+      if (isManual) {
+        const prefix = `${item.productId}::MANUAL::none`;
+        const seq = (seqByPrefix.get(prefix) ?? 0) + 1;
+        seqByPrefix.set(prefix, seq);
+        ordered.push({
+          ...item,
+          lineKey: `${prefix}::${seq}`,
+          comboId: null,
+          comboName: null,
+          comboRole: null,
+          comboOriginalPriceUsd: null,
+        });
+      } else {
+        const existing = normalByProduct.get(item.productId);
+        if (existing) {
+          existing.quantity = roundQty2(existing.quantity + item.quantity);
+          existing.authorizedNegative = existing.authorizedNegative || item.authorizedNegative;
+          if (!existing.categoryId && item.categoryId) existing.categoryId = item.categoryId;
+          if (!existing.brandId && item.brandId) existing.brandId = item.brandId;
+        } else {
+          const clean: CartItem = {
+            ...item,
+            lineKey: `${item.productId}::NORMAL::none::1`,
+            unitPrice: item.originalPrice,
+            priceOverridden: false,
+            discountPct: 0,
+            comboId: null,
+            comboName: null,
+            comboRole: null,
+            comboOriginalPriceUsd: null,
+          };
+          normalByProduct.set(item.productId, clean);
+          ordered.push(clean);
+        }
+      }
+    }
+
+    return { items: ordered, appliedCombos: [], suggestions: [] };
+  }
+
+  // Preservar metadatos de catálogo por productId
+  const metaByProduct = new Map<
+    string,
+    {
+      code: string;
+      name: string;
+      originalPrice: number;
+      ivaType: string;
+      stock: number;
+      authorizedNegative?: boolean;
+      isService?: boolean;
+      categoryId: string | null;
+      brandId: string | null;
+    }
+  >();
+
+  for (const item of validItems) {
+    const prev = metaByProduct.get(item.productId);
+    if (prev) {
+      prev.authorizedNegative = prev.authorizedNegative || item.authorizedNegative;
+      if (!prev.code && item.code) prev.code = item.code;
+      if (!prev.categoryId && item.categoryId) prev.categoryId = item.categoryId;
+      if (!prev.brandId && item.brandId) prev.brandId = item.brandId;
+      if (prev.stock === 999 && item.stock !== 999) prev.stock = item.stock;
+    } else {
+      metaByProduct.set(item.productId, {
+        code: item.code,
+        name: item.name,
+        originalPrice: item.originalPrice,
+        ivaType: item.ivaType,
+        stock: item.stock,
+        authorizedNegative: item.authorizedNegative,
+        isService: item.isService,
+        categoryId: item.categoryId ?? null,
+        brandId: item.brandId ?? null,
+      });
+    }
+  }
+
+  const inputs: ComboCartInput[] = validItems.map((item) => {
+    const meta = metaByProduct.get(item.productId)!;
+    const isManual = item.priceOverridden || (item.discountPct || 0) > 0;
+    return {
+      productId: item.productId,
+      categoryId: meta.categoryId,
+      brandId: meta.brandId,
+      priceDetal: meta.originalPrice,
+      quantity: item.quantity,
+      unitPrice: isManual ? item.unitPrice : meta.originalPrice,
+      discountPct: item.discountPct || 0,
+      priceOverridden: item.priceOverridden || false,
+    };
+  });
+
+  const result = evaluateCombos(inputs, opts.combos, {
+    todayKey: localTodayKey(),
+    isGroupCompany: opts.isGroupCompany,
+    categoryParentMap: opts.categoryParentMap,
+  });
+
+  const seqByPrefix = new Map<string, number>();
+  const nextItems: CartItem[] = result.resolvedItems.map((r) => {
+    const meta = metaByProduct.get(r.productId)!;
+    const isManual = r.priceOverridden || (r.discountPct || 0) > 0;
+    const roleTag = r.comboRole ?? (isManual ? 'MANUAL' : 'NORMAL');
+    const prefix = `${r.productId}::${roleTag}::${r.comboId ?? 'none'}`;
+    const seq = (seqByPrefix.get(prefix) ?? 0) + 1;
+    seqByPrefix.set(prefix, seq);
+
+    return {
+      lineKey: `${prefix}::${seq}`,
+      productId: r.productId,
+      code: meta.code,
+      name: meta.name,
+      unitPrice: r.unitPrice,
+      originalPrice: meta.originalPrice,
+      quantity: r.quantity,
+      ivaType: meta.ivaType,
+      stock: meta.stock,
+      priceOverridden: r.comboRole === 'REWARD' ? false : r.priceOverridden,
+      discountPct: r.discountPct,
+      authorizedNegative: meta.authorizedNegative,
+      isService: meta.isService,
+      categoryId: meta.categoryId,
+      brandId: meta.brandId,
+      comboId: r.comboId,
+      comboName: r.comboName,
+      comboRole: r.comboRole,
+      comboOriginalPriceUsd: r.comboOriginalPriceUsd,
+    };
+  });
+
+  return {
+    items: nextItems,
+    appliedCombos: result.appliedCombos,
+    suggestions: result.suggestions,
+  };
+}
+
+// Payload para POST /invoices y PATCH /invoices/:id/update-items:
+// Para líneas NO manuales (!priceOverridden && discountPct === 0) se envía priceOverridden: false
+// y unitPrice omitido para que InvoicesService.resolveInvoiceItemsWithCombos calcule y guarde
+// el snapshot oficial de combos sin confundirlo con un override manual.
+function buildInvoiceItemsPayload(items: CartItem[]) {
+  return items.map((i) => {
+    const isManual = i.priceOverridden || (i.discountPct || 0) > 0;
+    return {
+      productId: i.productId,
+      quantity: i.quantity,
+      ...(isManual ? { unitPrice: i.unitPrice } : {}),
+      discountPct: i.discountPct || 0,
+      priceOverridden: i.priceOverridden || false,
+    };
+  });
+}
+
+function expandCategoryDescendants(
+  categoryId: string,
+  parentMap: Map<string, string | null>,
+): string[] {
+  const childrenMap = new Map<string, string[]>();
+  parentMap.forEach((parentId, id) => {
+    if (!parentId) return;
+    const list = childrenMap.get(parentId) ?? [];
+    list.push(id);
+    childrenMap.set(parentId, list);
+  });
+  const visited = new Set<string>();
+  const queue: string[] = [categoryId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    const children = childrenMap.get(cur);
+    if (children) {
+      for (const childId of children) {
+        if (!visited.has(childId)) queue.push(childId);
+      }
+    }
+  }
+  return Array.from(visited);
 }
 
 interface PaymentLine {
@@ -211,12 +454,34 @@ export default function POSPage() {
   const [lightbox, setLightbox] = useState<{ url: string; code: string; name: string; description: string | null } | null>(null);
   const [searchTotal, setSearchTotal] = useState(0);
   const [searching, setSearching] = useState(false);
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const [cartState, setCartState] = useState<CartEvalState>({
+    items: [],
+    appliedCombos: [],
+    suggestions: [],
+  });
+  const cart = cartState.items;
+  const appliedCombos = cartState.appliedCombos;
+  const comboSuggestions = cartState.suggestions;
+
+  // Combos y promociones emparejadas (opt-in por CompanyConfig.combosEnabled)
+  const [combosEnabled, setCombosEnabled] = useState(false);
+  const [combosConfigLoaded, setCombosConfigLoaded] = useState(false);
+  const [activeCombos, setActiveCombos] = useState<ComboRule[]>([]);
+  const [comboCategoryParents, setComboCategoryParents] = useState<Map<string, string | null>>(() => new Map());
+  const [comboRewardProducts, setComboRewardProducts] = useState<Record<string, PosRewardProduct>>({});
+  const [comboCategoryNames, setComboCategoryNames] = useState<Record<string, string>>({});
+  const [comboBrandNames, setComboBrandNames] = useState<Record<string, string>>({});
+  const [comboOptionsModal, setComboOptionsModal] = useState<ComboSuggestion | null>(null);
+  const [comboOptionsLoading, setComboOptionsLoading] = useState(false);
+  const [comboOptionsProducts, setComboOptionsProducts] = useState<any[]>([]);
+  const [comboOptionsSearch, setComboOptionsSearch] = useState('');
+
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState('');
   const [customerRif, setCustomerRif] = useState('');
   const [customerIsSpecial, setCustomerIsSpecial] = useState(false);
   const [customerIsDefault, setCustomerIsDefault] = useState(false);
+  const [customerIsGroupCompany, setCustomerIsGroupCompany] = useState(false);
   // Aviso (no bloqueante) al aparcar una factura que quedaria con el cliente por defecto
   const [showCustomerReminder, setShowCustomerReminder] = useState(false);
   // Aviso (no bloqueante) al elegir un cliente sin telefono registrado
@@ -239,7 +504,7 @@ export default function POSPage() {
   const [userId, setUserId] = useState('');
   const [userRole, setUserRole] = useState('');
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
-  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; defaultCustomerId?: string | null } | null>(null);
+  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; defaultCustomerId?: string | null; combosEnabled?: boolean } | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodData[]>([]);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [scannerActive, setScannerActive] = useState(false);
@@ -344,6 +609,16 @@ export default function POSPage() {
   // Hay alguna linea de pago que genera CxC (cashea/crediagro/etc) sin referencia cargada
   const hasMissingCxcReference = payments.some(p => p.createsReceivable && !p.reference.trim());
 
+  // Derivados de combos aplicados (solo de contado, ahorro total, conflicto con financiamiento)
+  const cashOnlyCombos = appliedCombos.filter(c => c.cashOnly);
+  const hasCashOnlyCombo = cashOnlyCombos.length > 0;
+  const hasFinancingPaymentSelected = payments.some(
+    p => p.createsReceivable && (Number(p.amountUsd) > 0 || Number(p.amountBs) > 0),
+  );
+  const totalComboSavingsUsd = Math.round(
+    appliedCombos.reduce((s, c) => s + (c.totalSavingsUsd || 0), 0) * 100,
+  ) / 100;
+
   // Métodos de financiamiento (Cashea/Crediagro) para el selector de "pago previsto" del vendedor.
   const financingMethods = (() => {
     const flat: PaymentMethodData[] = [];
@@ -370,6 +645,91 @@ export default function POSPage() {
               className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${intendedMethod?.id === m.id ? 'bg-violet-500/20 border-violet-500/50 text-violet-300' : 'border-slate-700 text-slate-400 hover:bg-slate-700/40'}`}
             >{m.name}</button>
           ))}
+        </div>
+        {hasCashOnlyCombo && intendedMethod && (
+          <p className="mt-1.5 text-[11px] text-amber-300 flex items-center gap-1">
+            <AlertTriangle size={12} className="shrink-0" />
+            Incluye combo solo de contado — no aplica con {intendedMethod.name}.
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  // Franja compacta de sugerencias de combo para venta cruzada (vendedor/cajero)
+  const renderComboSuggestions = (compact = false) => {
+    if (!combosEnabled || comboSuggestions.length === 0) return null;
+    return (
+      <div className={`${compact ? 'px-3 py-2' : 'px-3 py-2.5'} border-t border-emerald-500/25 bg-gradient-to-r from-emerald-500/[0.08] via-emerald-500/[0.04] to-amber-500/[0.06]`}>
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+            <Sparkles size={12} className="text-amber-300 shrink-0" />
+            Combos disponibles ({comboSuggestions.length})
+          </span>
+        </div>
+        <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+          {comboSuggestions.map((s) => {
+            const singleRewardId = s.rewardProductIds.length === 1 ? s.rewardProductIds[0] : null;
+            const singleReward = singleRewardId ? comboRewardProducts[singleRewardId] : null;
+            const singlePromoPrice = singleReward
+              ? computePromoPrice(singleReward.priceDetal, s)
+              : null;
+            const benefitLabel =
+              s.benefitType === 'FIXED_PRICE'
+                ? `$${s.benefitValue.toFixed(2)} c/u`
+                : `-${s.benefitValue}%`;
+            const scopeHint =
+              !singleReward && s.rewardProductIds.length === 0
+                ? [
+                    s.rewardCategoryId ? comboCategoryNames[s.rewardCategoryId] : null,
+                    s.rewardBrandId ? comboBrandNames[s.rewardBrandId] : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : null;
+
+            return (
+              <div
+                key={s.comboId}
+                className="flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-slate-900/70 px-2.5 py-2"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-white leading-snug line-clamp-2" title={s.promoText || s.comboName}>
+                    {s.promoText || s.comboName}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-[11px] text-slate-400">
+                    <span className="text-emerald-300 font-medium">
+                      hasta {s.remainingRewardQty} und. · {benefitLabel}
+                    </span>
+                    {scopeHint && <span className="truncate max-w-[140px] text-slate-400">{scopeHint}</span>}
+                    {s.cashOnly && (
+                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Solo contado
+                      </span>
+                    )}
+                  </div>
+                </div>
+                {singleReward && singlePromoPrice !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => addSuggestedProduct(rewardProductToCartInput(singleReward))}
+                    className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 active:scale-95 transition-all whitespace-nowrap"
+                    title={`Agregar ${singleReward.name} (normal $${singleReward.priceDetal.toFixed(2)})`}
+                  >
+                    + Agregar a ${singlePromoPrice.toFixed(2)}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => openComboOptionsModal(s)}
+                    className="shrink-0 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 active:scale-95 transition-all whitespace-nowrap"
+                  >
+                    Ver opciones
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -493,20 +853,49 @@ export default function POSPage() {
     fetch('/api/proxy/config')
       .then(r => r.json())
       .then(data => {
-        if (data) setCompanyConfig({
-          isIGTFContributor: data.isIGTFContributor || false,
-          igtfPct: data.igtfPct ?? 3,
-          fiscalCreditCode: data.fiscalCreditCode || '10',
-          companyName: data.companyName || '',
-          rif: data.rif || '',
-          address: data.address || '',
-          phone: data.phone || '',
-          allowNegativeStock: data.allowNegativeStock ?? true,
-          requireCustomerAddress: data.requireCustomerAddress ?? false,
-          customerLocationInPos: data.customerLocationInPos ?? false,
-          defaultCustomerId: data.defaultCustomerId || null,
-        });
-      });
+        if (data) {
+          setCompanyConfig({
+            isIGTFContributor: data.isIGTFContributor || false,
+            igtfPct: data.igtfPct ?? 3,
+            fiscalCreditCode: data.fiscalCreditCode || '10',
+            companyName: data.companyName || '',
+            rif: data.rif || '',
+            address: data.address || '',
+            phone: data.phone || '',
+            allowNegativeStock: data.allowNegativeStock ?? true,
+            requireCustomerAddress: data.requireCustomerAddress ?? false,
+            customerLocationInPos: data.customerLocationInPos ?? false,
+            defaultCustomerId: data.defaultCustomerId || null,
+            combosEnabled: !!data.combosEnabled,
+          });
+          if (data.combosEnabled) {
+            fetch('/api/proxy/combos/active')
+              .then(r2 => (r2.ok ? r2.json() : null))
+              .then(cData => {
+                if (cData?.enabled) {
+                  setCombosEnabled(true);
+                  setActiveCombos(Array.isArray(cData.combos) ? cData.combos : []);
+                  setComboCategoryParents(
+                    new Map<string, string | null>(Object.entries(cData.categoryParents || {})),
+                  );
+                  setComboRewardProducts(cData.rewardProducts || {});
+                  setComboCategoryNames(cData.categoryNames || {});
+                  setComboBrandNames(cData.brandNames || {});
+                } else {
+                  setCombosEnabled(false);
+                }
+              })
+              .catch(() => { setCombosEnabled(false); })
+              .finally(() => setCombosConfigLoaded(true));
+          } else {
+            setCombosEnabled(false);
+            setCombosConfigLoaded(true);
+          }
+        } else {
+          setCombosConfigLoaded(true);
+        }
+      })
+      .catch(() => { setCombosConfigLoaded(true); });
     fetch('/api/proxy/payment-methods')
       .then(r => r.json())
       .then(data => {
@@ -514,6 +903,114 @@ export default function POSPage() {
       })
       .catch(() => {});
   }, []);
+
+  // Contexto actual de evaluación de combos (ref para evitar stale closures en callbacks)
+  const comboEvalCtxRef = useRef<ComboEvalOpts>({
+    enabled: false,
+    combos: [],
+    categoryParentMap: new Map(),
+    isGroupCompany: false,
+  });
+  comboEvalCtxRef.current = {
+    enabled: combosEnabled,
+    combos: activeCombos,
+    categoryParentMap: comboCategoryParents,
+    isGroupCompany: customerIsGroupCompany,
+  };
+
+  const applyCartUpdate = useCallback((updater: (prev: CartItem[]) => CartItem[]) => {
+    setCartState((prev) => recomputeCartCombos(updater(prev.items), comboEvalCtxRef.current));
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCartState({ items: [], appliedCombos: [], suggestions: [] });
+  }, []);
+
+  // Re-evaluar carrito automáticamente si cambia la configuración de combos o el cliente (isGroupCompany)
+  useEffect(() => {
+    if (!combosConfigLoaded) return;
+    setCartState((prev) => {
+      if (prev.items.length === 0) {
+        return prev.appliedCombos.length === 0 && prev.suggestions.length === 0
+          ? prev
+          : { items: [], appliedCombos: [], suggestions: [] };
+      }
+      return recomputeCartCombos(prev.items, {
+        enabled: combosEnabled,
+        combos: activeCombos,
+        categoryParentMap: comboCategoryParents,
+        isGroupCompany: customerIsGroupCompany,
+      });
+    });
+  }, [combosConfigLoaded, combosEnabled, activeCombos, comboCategoryParents, customerIsGroupCompany]);
+
+  // Al retomar una pre-factura, los items del backend pueden no traer categoryId/brandId/stock:
+  // enriquecemos en paralelo esos metadatos para que el motor de combos (categoría/marca) y stock funcionen al instante.
+  const enrichRetakenItemsMetadata = useCallback(
+    async (items: CartItem[], rewardCatalog: Record<string, PosRewardProduct>) => {
+      const uniqueIds = Array.from(new Set(items.map((i) => i.productId)));
+      if (uniqueIds.length === 0) return;
+
+      const metaMap = new Map<
+        string,
+        { categoryId: string | null; brandId: string | null; code?: string; stock?: number; isService?: boolean }
+      >();
+      const missingIds: string[] = [];
+
+      for (const pid of uniqueIds) {
+        const rp = rewardCatalog[pid];
+        if (rp) {
+          metaMap.set(pid, {
+            categoryId: rp.categoryId,
+            brandId: rp.brandId,
+            code: rp.code,
+            isService: rp.isService,
+          });
+        } else {
+          missingIds.push(pid);
+        }
+      }
+
+      if (missingIds.length > 0) {
+        const fetched = await Promise.all(
+          missingIds.map((pid) =>
+            fetch(`/api/proxy/products/${pid}`)
+              .then((r) => (r.ok ? r.json() : null))
+              .catch(() => null),
+          ),
+        );
+        for (const p of fetched) {
+          if (!p?.id) continue;
+          metaMap.set(p.id, {
+            categoryId: p.categoryId ?? null,
+            brandId: p.brandId ?? null,
+            code: p.code || '',
+            stock: sellableStock(p),
+            isService: !!p.isService,
+          });
+        }
+      }
+
+      if (metaMap.size === 0) return;
+      setCartState((prev) => {
+        if (prev.items.length === 0) return prev;
+        const enriched = prev.items.map((item) => {
+          const m = metaMap.get(item.productId);
+          if (!m) return item;
+          return {
+            ...item,
+            categoryId: m.categoryId,
+            brandId: m.brandId,
+            code: item.code || m.code || '',
+            stock: m.stock !== undefined ? m.stock : item.stock,
+            isService: m.isService !== undefined ? m.isService : item.isService,
+          };
+        });
+        return recomputeCartCombos(enriched, comboEvalCtxRef.current);
+      });
+    },
+    [],
+  );
 
   // Cash register selection — check localStorage on mount
   // SELLER role: no cash modal needed, they can't charge
@@ -544,13 +1041,13 @@ export default function POSPage() {
       e.preventDefault();
       if (isSeller || processing || cart.length === 0) return;
       if (payModalOpen || creditModalOpen || creditKeyOpen || negStockKeyOpen ||
-          showCashModal || advanceModalOpen || showCreateClient || showEditClient) return;
+          showCashModal || advanceModalOpen || showCreateClient || showEditClient || comboOptionsModal) return;
       openPayModal();
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [isSeller, processing, cart.length, payModalOpen, creditModalOpen, creditKeyOpen,
-      negStockKeyOpen, showCashModal, advanceModalOpen, showCreateClient, showEditClient, openPayModal]);
+      negStockKeyOpen, showCashModal, advanceModalOpen, showCreateClient, showEditClient, comboOptionsModal, openPayModal]);
 
   const fetchCashRegisters = useCallback(async () => {
     try {
@@ -629,38 +1126,58 @@ export default function POSPage() {
       .then(data => {
         if (data?.items) {
           setExistingInvoiceId(data.id);
-          setCart(data.items.map((item: any) => {
-            // Use product's current priceDetal (with IVA) if available,
-            // otherwise reconstruct from stored base price
-            let priceWithIva: number;
-            if (item.priceDetal != null && !item.priceOverridden) {
-              priceWithIva = item.priceDetal;
-            } else {
-              const ivaRate = IVA_RATES[item.ivaType] || 0;
-              priceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
-            }
+          const loadedItems: CartItem[] = data.items.map((item: any, idx: number) => {
+            const ivaRate = IVA_RATES[item.ivaType] || 0;
+            const storedPriceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
+            const isReward = item.comboRole === 'REWARD';
+            const originalPrice =
+              item.priceDetal != null
+                ? item.priceDetal
+                : isReward && item.comboOriginalPriceUsd != null
+                  ? item.comboOriginalPriceUsd
+                  : storedPriceWithIva;
+            const priceWithIva = isReward
+              ? storedPriceWithIva
+              : item.priceDetal != null && !item.priceOverridden
+                ? item.priceDetal
+                : storedPriceWithIva;
             return {
+              lineKey: `${item.productId}::${item.comboRole ?? 'LOADED'}::${item.comboId ?? 'none'}::${idx + 1}`,
               productId: item.productId,
-              code: '',
+              code: item.productCode || '',
               name: item.productName,
               unitPrice: priceWithIva,
-              originalPrice: priceWithIva,
+              originalPrice,
               quantity: item.quantity,
               ivaType: item.ivaType,
               stock: 999,
-              priceOverridden: item.priceOverridden || false,
+              priceOverridden: isReward ? false : (item.priceOverridden || false),
               discountPct: item.discountPct || 0,
+              categoryId: item.categoryId ?? null,
+              brandId: item.brandId ?? null,
+              comboId: item.comboId ?? null,
+              comboName: item.comboName ?? null,
+              comboRole: item.comboRole ?? null,
+              comboOriginalPriceUsd: item.comboOriginalPriceUsd ?? null,
             };
-          }));
+          });
           if (data.customer) {
             setCustomerId(data.customer.id);
             setCustomerName(data.customer.name);
             setCustomerRif(fmtCustomerRif(data.customer));
+            setCustomerIsGroupCompany(!!data.customer.isGroupCompany);
+            comboEvalCtxRef.current = {
+              ...comboEvalCtxRef.current,
+              isGroupCompany: !!data.customer.isGroupCompany,
+            };
           }
           if (data.exchangeRate) setExchangeRate(data.exchangeRate);
+          setCartState({ items: loadedItems, appliedCombos: [], suggestions: [] });
+          void enrichRetakenItemsMetadata(loadedItems, comboRewardProducts);
         }
       })
       .finally(() => setLoadingInvoice(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceId]);
 
   // Fetch pending invoices count (polling every 30s)
@@ -763,15 +1280,23 @@ export default function POSPage() {
 
   useEffect(() => { refreshCreditBalance(); }, [refreshCreditBalance]);
 
-  // Fetch contribuyente especial / cliente default flags + dias de credito when customer changes
+  // Fetch contribuyente especial / cliente default / empresa del grupo + dias de credito when customer changes
   useEffect(() => {
-    if (!customerId) { setCustomerIsSpecial(false); setCustomerIsDefault(false); setCreditDays(30); setAdminCreditDays(30); return; }
+    if (!customerId) {
+      setCustomerIsSpecial(false);
+      setCustomerIsDefault(false);
+      setCustomerIsGroupCompany(false);
+      setCreditDays(30);
+      setAdminCreditDays(30);
+      return;
+    }
     fetch(`/api/proxy/customers/${customerId}`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data) {
           setCustomerIsSpecial(!!data.isSpecialTaxpayer);
           setCustomerIsDefault(!!data.isDefault);
+          setCustomerIsGroupCompany(!!data.isGroupCompany);
           const days = data.creditDays ?? 0; // dias fijos definidos por administracion
           setCreditDays(days);
           setAdminCreditDays(days);
@@ -847,36 +1372,51 @@ export default function POSPage() {
 
   // Agrega de verdad al carrito (sin el aviso de stock). Lo llaman addToCart (tras pasar
   // el aviso) y el onConfirm del modal de aviso.
-  function doAddToCart(product: any, authorizedNegative = false) {
+  function doAddToCart(product: any, authorizedNegative = false, clearSearch = true) {
     const stockQty = sellableStock(product);
-    setCart(prev => {
-      const existing = prev.find(i => i.productId === product.id);
-      if (existing) {
-        return prev.map(i => i.productId === product.id
-          ? { ...i, quantity: i.quantity + 1, authorizedNegative: i.authorizedNegative || authorizedNegative }
-          : i);
+    applyCartUpdate(prev => {
+      const existingIdx = prev.findIndex(
+        i => i.productId === product.id && !i.priceOverridden && (i.discountPct || 0) === 0,
+      );
+      if (existingIdx >= 0) {
+        return prev.map((i, idx) =>
+          idx === existingIdx
+            ? {
+                ...i,
+                quantity: roundQty2(i.quantity + 1),
+                authorizedNegative: i.authorizedNegative || authorizedNegative,
+                categoryId: i.categoryId ?? product.categoryId ?? null,
+                brandId: i.brandId ?? product.brandId ?? null,
+              }
+            : i,
+        );
       }
       return [{
+        lineKey: `${product.id}::NEW::${Date.now()}`,
         productId: product.id,
-        code: product.code,
+        code: product.code || '',
         name: product.name,
         unitPrice: product.priceDetal,
         originalPrice: product.priceDetal,
         quantity: 1,
-        ivaType: product.ivaType,
+        ivaType: product.ivaType || 'GENERAL',
         stock: stockQty,
         priceOverridden: false,
         discountPct: 0,
         authorizedNegative,
         isService: !!product.isService,
+        categoryId: product.categoryId ?? null,
+        brandId: product.brandId ?? null,
       }, ...prev];
     });
-    setSearchQuery('');
-    setSearchResults([]);
-    setSearchTotal(0);
+    if (clearSearch) {
+      setSearchQuery('');
+      setSearchResults([]);
+      setSearchTotal(0);
+    }
   }
 
-  function addToCart(product: any, authorizedNegative = false) {
+  function addToCart(product: any, authorizedNegative = false, clearSearch = true) {
     // Bloqueado para la venta: se muestra en el POS pero no se puede facturar.
     if (product.saleBlocked) {
       setMessage({ type: 'error', text: `"${product.name}" esta bloqueado para la venta` });
@@ -898,20 +1438,107 @@ export default function POSPage() {
     // servicios ni cuando ya se autorizo el negativo con clave. El usuario decide.
     if (!product.isService && !authorizedNegative) {
       const available = stockQty - (reservedStock[product.id] || 0);
-      const existing = cart.find(i => i.productId === product.id);
-      const resultQty = (existing?.quantity || 0) + 1;
+      const currentProductQty = cart
+        .filter(i => i.productId === product.id)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      const resultQty = roundQty2(currentProductQty + 1);
       if (resultQty > available) {
         setStockWarn({
           name: product.name,
           available,
           requested: resultQty,
-          onConfirm: () => { setStockWarn(null); doAddToCart(product, authorizedNegative); },
+          onConfirm: () => { setStockWarn(null); doAddToCart(product, authorizedNegative, clearSearch); },
         });
         return;
       }
     }
 
-    doAddToCart(product, authorizedNegative);
+    doAddToCart(product, authorizedNegative, clearSearch);
+  }
+
+  // Convierte un PosRewardProduct (del endpoint /combos/active, donde stock ya descuenta reservado)
+  // a un producto compatible con addToCart / pickProduct.
+  function rewardProductToCartInput(rp: PosRewardProduct) {
+    const reserved = reservedStock[rp.id] || 0;
+    return {
+      id: rp.id,
+      code: rp.code,
+      name: rp.name,
+      priceDetal: rp.priceDetal,
+      ivaType: rp.ivaType,
+      categoryId: rp.categoryId,
+      brandId: rp.brandId,
+      isService: rp.isService,
+      saleBlocked: false,
+      // rp.stock ya viene descontando reservado; sumamos reserved para que sellableStock - reserved === rp.stock
+      stock: [{ quantity: rp.stock + reserved, warehouse: { countsForSale: true } }],
+    };
+  }
+
+  function addSuggestedProduct(product: any, closeOptionsModal = false) {
+    const prodStock = sellableStock(product);
+    const blockNoStock = companyConfig?.allowNegativeStock === false && prodStock <= 0 && !product.isService;
+    if (blockNoStock) {
+      setNegKeyProduct(product);
+      if (closeOptionsModal) setComboOptionsModal(null);
+      return;
+    }
+    addToCart(product, false, false);
+    if (closeOptionsModal) setComboOptionsModal(null);
+  }
+
+  async function openComboOptionsModal(suggestion: ComboSuggestion) {
+    setComboOptionsModal(suggestion);
+    setComboOptionsSearch('');
+    setComboOptionsProducts([]);
+
+    // Caso 1: lista explícita de productos beneficio — usar catálogo ya cargado en comboRewardProducts
+    if (suggestion.rewardProductIds.length > 0) {
+      const list = suggestion.rewardProductIds
+        .map((id) => comboRewardProducts[id])
+        .filter((rp): rp is PosRewardProduct => !!rp)
+        .filter((rp) => rp.priceDetal > 0 && computePromoPrice(rp.priceDetal, suggestion) !== null)
+        .map((rp) => rewardProductToCartInput(rp));
+      setComboOptionsProducts(list);
+      setComboOptionsLoading(false);
+      return;
+    }
+
+    // Caso 2: por categoría y/o marca — consultar /api/proxy/products (incluyendo subcategorías hijas)
+    setComboOptionsLoading(true);
+    try {
+      const catIds = suggestion.rewardCategoryId
+        ? expandCategoryDescendants(suggestion.rewardCategoryId, comboCategoryParents)
+        : [null];
+
+      const responses = await Promise.all(
+        catIds.map((catId) => {
+          const params = new URLSearchParams({ limit: '100', inStock: 'true' });
+          if (catId) params.set('categoryId', catId);
+          if (suggestion.rewardBrandId) params.set('brandId', suggestion.rewardBrandId);
+          return fetch(`/api/proxy/products?${params.toString()}`)
+            .then((r) => (r.ok ? r.json() : { data: [] }))
+            .catch(() => ({ data: [] }));
+        }),
+      );
+
+      const seen = new Set<string>();
+      const combined: any[] = [];
+      for (const res of responses) {
+        const rows = Array.isArray(res?.data) ? res.data : [];
+        for (const p of rows) {
+          if (!p?.id || seen.has(p.id)) continue;
+          if (p.saleBlocked || !p.priceDetal || p.priceDetal <= 0) continue;
+          if (computePromoPrice(p.priceDetal, suggestion) === null) continue;
+          seen.add(p.id);
+          combined.push(p);
+        }
+      }
+      combined.sort((a, b) => a.priceDetal - b.priceDetal);
+      setComboOptionsProducts(combined);
+    } finally {
+      setComboOptionsLoading(false);
+    }
   }
 
   // Selecciona un producto de los resultados (click o Enter): sin stock -> venta perdida,
@@ -935,6 +1562,7 @@ export default function POSPage() {
     setCustomerId(c.id);
     setCustomerName(c.name);
     setCustomerRif(fmtCustomerRif(c));
+    setCustomerIsGroupCompany(!!c.isGroupCompany);
     setCustomerSearch('');
     setCustomerResults([]);
     setShowCustomerSearch(false);
@@ -951,43 +1579,51 @@ export default function POSPage() {
     }
   }
 
-  function applyQuantity(productId: string, newQty: number) {
-    setCart(prev => prev.map(i => i.productId === productId ? { ...i, quantity: newQty } : i));
+  function applyQuantity(lineKey: string, newQty: number) {
+    applyCartUpdate(prev => prev.map(i => i.lineKey === lineKey ? { ...i, quantity: newQty } : i));
   }
 
-  function updateQuantity(productId: string, delta: number) {
-    const item = cart.find(i => i.productId === productId);
+  function updateQuantity(lineKey: string, delta: number) {
+    const item = cart.find(i => i.lineKey === lineKey);
     if (!item) return;
-    const newQty = Math.max(0.01, Math.round((item.quantity + delta) * 100) / 100);
+    const newQty = Math.max(0.01, roundQty2(item.quantity + delta));
     // Aviso suave al SUBIR por encima del disponible (no en servicios ni al bajar).
     if (delta > 0 && !item.isService) {
-      const available = item.stock - (reservedStock[productId] || 0);
-      if (newQty > available) {
-        setStockWarn({ name: item.name, available, requested: newQty,
-          onConfirm: () => { setStockWarn(null); applyQuantity(productId, newQty); } });
+      const available = item.stock - (reservedStock[item.productId] || 0);
+      const otherQty = cart
+        .filter(i => i.productId === item.productId && i.lineKey !== lineKey)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      const totalRequested = roundQty2(otherQty + newQty);
+      if (totalRequested > available) {
+        setStockWarn({ name: item.name, available, requested: totalRequested,
+          onConfirm: () => { setStockWarn(null); applyQuantity(lineKey, newQty); } });
         return;
       }
     }
-    applyQuantity(productId, newQty);
+    applyQuantity(lineKey, newQty);
   }
 
-  function setQuantity(productId: string, qty: number) {
-    const item = cart.find(i => i.productId === productId);
+  function setQuantity(lineKey: string, qty: number) {
+    const item = cart.find(i => i.lineKey === lineKey);
     if (!item) return;
-    const newQty = Math.max(0.01, Math.round(qty * 100) / 100);
+    const newQty = Math.max(0.01, roundQty2(qty));
     // Aviso suave si excede el disponible y ademas AUMENTA (evita re-avisar al bajar).
     if (!item.isService && newQty > item.quantity) {
-      const available = item.stock - (reservedStock[productId] || 0);
-      if (newQty > available) {
-        setStockWarn({ name: item.name, available, requested: newQty,
-          onConfirm: () => { setStockWarn(null); applyQuantity(productId, newQty); } });
+      const available = item.stock - (reservedStock[item.productId] || 0);
+      const otherQty = cart
+        .filter(i => i.productId === item.productId && i.lineKey !== lineKey)
+        .reduce((sum, i) => sum + i.quantity, 0);
+      const totalRequested = roundQty2(otherQty + newQty);
+      if (totalRequested > available) {
+        setStockWarn({ name: item.name, available, requested: totalRequested,
+          onConfirm: () => { setStockWarn(null); applyQuantity(lineKey, newQty); } });
         return;
       }
     }
-    applyQuantity(productId, newQty);
+    applyQuantity(lineKey, newQty);
   }
 
-  function confirmPriceOverride(productId: string) {
+  function confirmPriceOverride(lineKey: string) {
     const val = parseFloat(editingPriceValue);
     // No permitir precio 0 (la maquina fiscal lo rechaza)
     if (!isNaN(val) && val <= 0) {
@@ -995,30 +1631,45 @@ export default function POSPage() {
       return;
     }
     if (!isNaN(val) && val > 0) {
-      setCart(prev => prev.map(i => i.productId === productId ? { ...i, unitPrice: val, priceOverridden: val !== i.originalPrice } : i));
+      applyCartUpdate(prev =>
+        prev.map(i =>
+          i.lineKey === lineKey && i.comboRole !== 'REWARD'
+            ? { ...i, unitPrice: val, priceOverridden: Math.abs(val - i.originalPrice) > 0.001 }
+            : i,
+        ),
+      );
     }
     setEditingPriceItemId(null);
   }
 
-  function removeItem(productId: string) {
-    setCart(prev => prev.filter(i => i.productId !== productId));
+  function removeItem(lineKey: string) {
+    if (editingPriceItemId === lineKey) setEditingPriceItemId(null);
+    applyCartUpdate(prev => prev.filter(i => i.lineKey !== lineKey));
   }
 
-  // Aplica el mismo descuento a TODAS las lineas del carrito. Cada linea sigue
-  // siendo editable, asi que despues se puede poner 0 a las que no aplican.
+  // Aplica el mismo descuento a las lineas editables del carrito (las lineas REWARD de combo
+  // conservan su precio promocional cuando se aplica un % > 0; con 0 se limpia en todas).
   function applyBulkDiscount(pct: number) {
     if (pct > 90) setMessage({ type: 'error', text: 'El descuento maximo permitido es 90%.' });
     const clamped = Math.min(90, Math.max(0, pct));
-    setCart(prev => prev.map(i => ({ ...i, discountPct: clamped })));
+    applyCartUpdate(prev =>
+      prev.map(i =>
+        clamped > 0 && i.comboRole === 'REWARD'
+          ? i
+          : { ...i, discountPct: clamped },
+      ),
+    );
   }
 
   // Calculate totals — priceDetal includes IVA, extract base for proper breakdown
   const serieIsVatExempt = selectedCashRegister?.serie?.isVatExempt === true;
   const ivaByType: Record<string, number> = {};
+  const productQtyMap = new Map<string, number>();
   let subtotalUsd = 0;
   let subtotalBsAccum = 0;
   let ivaBsAccum = 0;
   cart.forEach(i => {
+    productQtyMap.set(i.productId, roundQty2((productQtyMap.get(i.productId) || 0) + i.quantity));
     const originalRate = IVA_RATES[i.ivaType] || 0;
     const effectiveRate = serieIsVatExempt ? 0 : originalRate;
     const discountMultiplier = 1 - (i.discountPct || 0) / 100;
@@ -1211,13 +1862,7 @@ export default function POSPage() {
         cashRegisterId: selectedCashRegister?.id || undefined,
         sellerId: selectedSellerId || undefined,
         intendedPaymentMethodId: intendedMethod?.id || undefined,
-        items: cart.map(i => ({
-          productId: i.productId,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice,
-          discountPct: i.discountPct || 0,
-          priceOverridden: i.priceOverridden || false,
-        })),
+        items: buildInvoiceItemsPayload(cart),
       };
 
       let res: Response;
@@ -1242,7 +1887,7 @@ export default function POSPage() {
         throw new Error(err.message || 'Error al guardar');
       }
       const data = await res.json();
-      setCart([]);
+      clearCart();
       setCustomerId(null);
       setCustomerName(''); setCustomerRif('');
       setExistingInvoiceId(null);
@@ -1289,7 +1934,7 @@ export default function POSPage() {
       const data = await res.json();
       setMessage({ type: 'success', text: `Cotizacion ${data.number} guardada` });
       if (confirm('¿Limpiar carrito para nueva venta?')) {
-        setCart([]);
+        clearCart();
         setCustomerId(null);
         setCustomerName(''); setCustomerRif('');
         setExistingInvoiceId(null);
@@ -1314,13 +1959,7 @@ export default function POSPage() {
         customerId: customerId || undefined,
         cashRegisterId: selectedCashRegister?.id || undefined,
         sellerId: selectedSellerId || undefined,
-        items: cart.map(i => ({
-          productId: i.productId,
-          quantity: i.quantity,
-          unitPrice: i.unitPrice,
-          discountPct: i.discountPct || 0,
-          priceOverridden: i.priceOverridden || false,
-        })),
+        items: buildInvoiceItemsPayload(cart),
       }),
     });
     if (!res.ok) {
@@ -1360,12 +1999,7 @@ export default function POSPage() {
             customerId,
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
-            items: cart.map(i => ({
-              productId: i.productId,
-              quantity: i.quantity,
-              unitPrice: i.unitPrice,
-              discountPct: i.discountPct || 0,
-            })),
+            items: buildInvoiceItemsPayload(cart),
           }),
         });
         if (!createRes.ok) {
@@ -1448,7 +2082,7 @@ export default function POSPage() {
         } catch {}
       }
 
-      setCart([]);
+      clearCart();
       setCustomerId(null);
       setCustomerName(''); setCustomerRif('');
       setCreditModalOpen(false);
@@ -1563,12 +2197,7 @@ export default function POSPage() {
             customerId: customerId || undefined,
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
-            items: cart.map(i => ({
-              productId: i.productId,
-              quantity: i.quantity,
-              unitPrice: i.unitPrice,
-              discountPct: i.discountPct || 0,
-            })),
+            items: buildInvoiceItemsPayload(cart),
           }),
         });
         if (!createRes.ok) {
@@ -1650,7 +2279,7 @@ export default function POSPage() {
         } catch {}
       }
 
-      setCart([]);
+      clearCart();
       setCustomerId(null);
       setCustomerName(''); setCustomerRif('');
       setPayments([]);
@@ -1733,6 +2362,7 @@ export default function POSPage() {
       setCustomerId(data.id);
       setCustomerName(data.name);
       setCustomerRif(fmtCustomerRif(data));
+      setCustomerIsGroupCompany(!!data.isGroupCompany);
       setShowCreateClient(false);
       setShowEditClient(false);
     } catch (err: any) {
@@ -1774,37 +2404,62 @@ export default function POSPage() {
         throw new Error(err.message || 'No se pudo retomar la factura');
       }
       const fullInvoice = await res.json();
-      setCart(fullInvoice.items.map((item: any) => {
-        // Use product's current priceDetal (with IVA) if available,
-        // otherwise reconstruct from stored base price
-        let priceWithIva: number;
-        if (item.priceDetal != null && !item.priceOverridden) {
-          priceWithIva = item.priceDetal;
-        } else {
-          const ivaRate = IVA_RATES[item.ivaType] || 0;
-          priceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
-        }
+      const loadedItems: CartItem[] = (fullInvoice.items || []).map((item: any, idx: number) => {
+        const ivaRate = IVA_RATES[item.ivaType] || 0;
+        const storedPriceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
+        const isReward = item.comboRole === 'REWARD';
+        const originalPrice =
+          item.priceDetal != null
+            ? item.priceDetal
+            : isReward && item.comboOriginalPriceUsd != null
+              ? item.comboOriginalPriceUsd
+              : storedPriceWithIva;
+        const priceWithIva = isReward
+          ? storedPriceWithIva
+          : item.priceDetal != null && !item.priceOverridden
+            ? item.priceDetal
+            : storedPriceWithIva;
         return {
+          lineKey: `${item.productId}::${item.comboRole ?? 'LOADED'}::${item.comboId ?? 'none'}::${idx + 1}`,
           productId: item.productId,
-          code: '',
+          code: item.productCode || '',
           name: item.productName,
           unitPrice: priceWithIva,
-          originalPrice: priceWithIva,
+          originalPrice,
           quantity: item.quantity,
           ivaType: item.ivaType || 'GENERAL',
           stock: 999,
-          priceOverridden: item.priceOverridden || false,
+          priceOverridden: isReward ? false : (item.priceOverridden || false),
           discountPct: item.discountPct || 0,
+          categoryId: item.categoryId ?? null,
+          brandId: item.brandId ?? null,
+          comboId: item.comboId ?? null,
+          comboName: item.comboName ?? null,
+          comboRole: item.comboRole ?? null,
+          comboOriginalPriceUsd: item.comboOriginalPriceUsd ?? null,
         };
-      }));
+      });
+      const nextIsGroup = !!fullInvoice.customer?.isGroupCompany;
       if (fullInvoice.customer) {
         setCustomerId(fullInvoice.customer.id);
         setCustomerName(fullInvoice.customer.name);
         setCustomerRif(fmtCustomerRif(fullInvoice.customer));
+        setCustomerIsGroupCompany(nextIsGroup);
       } else {
         setCustomerId(null);
         setCustomerName(''); setCustomerRif('');
+        setCustomerIsGroupCompany(false);
       }
+      comboEvalCtxRef.current = {
+        ...comboEvalCtxRef.current,
+        isGroupCompany: nextIsGroup,
+      };
+      if (combosConfigLoaded) {
+        setCartState(recomputeCartCombos(loadedItems, comboEvalCtxRef.current));
+      } else {
+        setCartState({ items: loadedItems, appliedCombos: [], suggestions: [] });
+      }
+      void enrichRetakenItemsMetadata(loadedItems, comboRewardProducts);
       // Preserve the original seller so commissions stay with whoever sold it
       setSelectedSellerId(fullInvoice.seller?.id ?? null);
       // Traer el pago previsto que marcó el vendedor (aviso al cajero)
@@ -2312,30 +2967,54 @@ export default function POSPage() {
             ) : cart.map(item => {
               const discountMult = 1 - (item.discountPct || 0) / 100;
               const lineTotal = item.unitPrice * item.quantity * discountMult;
+              const isReward = item.comboRole === 'REWARD';
+              const isTrigger = item.comboRole === 'TRIGGER';
+              const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
               return (
-                <div key={item.productId} className="bg-slate-800/50 border border-slate-700/40 rounded-xl p-3">
+                <div
+                  key={item.lineKey}
+                  className={`rounded-xl p-3 border ${isReward ? 'bg-emerald-500/[0.06] border-emerald-500/30' : 'bg-slate-800/50 border-slate-700/40'}`}
+                >
                   <div className="flex items-start justify-between mb-2">
                     <div className="flex-1 min-w-0 mr-2">
-                      <p className="text-sm font-medium text-white line-clamp-2 leading-tight" title={item.name}>{item.name}</p>
-                      <p className="text-xs text-slate-500">
-                        ${item.unitPrice.toFixed(2)}{exchangeRate > 0 && <> · Bs {fmtBs(item.unitPrice * exchangeRate)}</>} c/u
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="text-sm font-medium text-white line-clamp-2 leading-tight" title={item.name}>{item.name}</p>
+                        {isReward && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            <Tag size={10} /> Combo: {item.comboName}
+                          </span>
+                        )}
+                        {isTrigger && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            <Sparkles size={10} /> Activa combo
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        {isReward && origPrice > item.unitPrice + 0.001 && (
+                          <span className="line-through text-slate-500">${origPrice.toFixed(2)}</span>
+                        )}
+                        <span className={isReward ? 'text-emerald-400 font-semibold' : ''}>
+                          ${item.unitPrice.toFixed(2)}
+                        </span>
+                        {exchangeRate > 0 && <> · Bs {fmtBs(item.unitPrice * exchangeRate)}</>} c/u
                       </p>
                     </div>
-                    <button onClick={() => removeItem(item.productId)} className="p-1 text-red-400">
+                    <button onClick={() => removeItem(item.lineKey)} className="p-1 text-red-400">
                       <Trash2 size={14} />
                     </button>
                   </div>
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <button onClick={() => updateQuantity(item.productId, -1)} className="w-8 h-8 rounded-lg bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
+                      <button onClick={() => updateQuantity(item.lineKey, -1)} className="w-8 h-8 rounded-lg bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
                         <Minus size={14} />
                       </button>
                       <QtyInput
                         value={item.quantity}
-                        onCommit={(q) => setQuantity(item.productId, q)}
+                        onCommit={(q) => setQuantity(item.lineKey, q)}
                         className="w-14 text-center text-sm font-semibold text-white bg-slate-700/60 border border-slate-600 rounded-lg px-1 py-1 focus:outline-none focus:border-green-500/50"
                       />
-                      <button onClick={() => updateQuantity(item.productId, 1)} className="w-8 h-8 rounded-lg bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
+                      <button onClick={() => updateQuantity(item.lineKey, 1)} className="w-8 h-8 rounded-lg bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
                         <Plus size={14} />
                       </button>
                     </div>
@@ -2347,6 +3026,7 @@ export default function POSPage() {
                 </div>
               );
             })}
+            {renderComboSuggestions(true)}
           </div>
 
           {/* Fixed bottom: totals + actions */}
@@ -2359,6 +3039,12 @@ export default function POSPage() {
                 <span className="text-slate-500">IVA {IVA_LABELS[type]}</span><span className="text-slate-400">${(amount as number).toFixed(2)}</span>
               </div>
             ))}
+            {totalComboSavingsUsd > 0 && (
+              <div className="flex justify-between text-xs text-emerald-400 font-medium mt-0.5">
+                <span className="flex items-center gap-1"><Tag size={11} /> Ahorro por combos</span>
+                <span>-${totalComboSavingsUsd.toFixed(2)}</span>
+              </div>
+            )}
             <div className="flex justify-between items-baseline text-lg font-bold mt-1 mb-3">
               <span className="text-white">Total</span>
               <span className="text-right">
@@ -2449,27 +3135,42 @@ export default function POSPage() {
             <div className="max-h-52 overflow-y-auto px-3 pb-2 space-y-1.5">
               {cart.map(item => {
                 const lineTot = item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100);
+                const isReward = item.comboRole === 'REWARD';
+                const isTrigger = item.comboRole === 'TRIGGER';
                 return (
-                  <div key={item.productId} className="bg-slate-800/50 border border-slate-700/40 rounded-lg px-2.5 py-2">
-                    {/* Linea 1: nombre + eliminar */}
-                    <div className="flex items-center gap-2 mb-1.5">
+                  <div
+                    key={item.lineKey}
+                    className={`rounded-lg px-2.5 py-2 border ${isReward ? 'bg-emerald-500/[0.06] border-emerald-500/30' : 'bg-slate-800/50 border-slate-700/40'}`}
+                  >
+                    {/* Linea 1: nombre + badge combo + eliminar */}
+                    <div className="flex items-center gap-1.5 mb-1.5">
                       <span className="flex-1 min-w-0 text-xs text-white truncate" title={item.name}>{item.name}</span>
-                      <button onClick={() => removeItem(item.productId)} className="shrink-0 p-1 text-red-400 active:scale-90" aria-label="Eliminar articulo">
+                      {isReward && (
+                        <span className="shrink-0 text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          Combo
+                        </span>
+                      )}
+                      {isTrigger && (
+                        <span className="shrink-0 text-[9px] font-medium px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                          Activa
+                        </span>
+                      )}
+                      <button onClick={() => removeItem(item.lineKey)} className="shrink-0 p-1 text-red-400 active:scale-90" aria-label="Eliminar articulo">
                         <Trash2 size={15} />
                       </button>
                     </div>
                     {/* Linea 2: cantidad + total ($ y Bs) */}
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
-                        <button onClick={() => updateQuantity(item.productId, -1)} className="w-7 h-7 rounded-md bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
+                        <button onClick={() => updateQuantity(item.lineKey, -1)} className="w-7 h-7 rounded-md bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
                           <Minus size={12} />
                         </button>
                         <QtyInput
                           value={item.quantity}
-                          onCommit={(q) => setQuantity(item.productId, q)}
+                          onCommit={(q) => setQuantity(item.lineKey, q)}
                           className="w-12 text-center text-xs font-semibold text-white bg-slate-700/60 border border-slate-600 rounded-md px-1 py-1 focus:outline-none focus:border-green-500/50"
                         />
-                        <button onClick={() => updateQuantity(item.productId, 1)} className="w-7 h-7 rounded-md bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
+                        <button onClick={() => updateQuantity(item.lineKey, 1)} className="w-7 h-7 rounded-md bg-slate-700/60 border border-slate-600 flex items-center justify-center text-white active:scale-90">
                           <Plus size={12} />
                         </button>
                       </div>
@@ -2481,6 +3182,7 @@ export default function POSPage() {
                   </div>
                 );
               })}
+              {renderComboSuggestions(true)}
             </div>
           )}
 
@@ -2596,6 +3298,26 @@ export default function POSPage() {
             )}
 
             <div className="p-4 md:p-6 space-y-5">
+              {hasCashOnlyCombo && (
+                <div className={`px-4 py-3 rounded-xl border ${hasFinancingPaymentSelected ? 'bg-red-500/15 border-red-500/40 text-red-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-200'}`}>
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle size={18} className={`shrink-0 mt-0.5 ${hasFinancingPaymentSelected ? 'text-red-300' : 'text-amber-300'}`} />
+                    <div className="text-sm">
+                      <p className="font-semibold">
+                        Incluye combo solo de contado — no aplica con crédito ni Cashea/Crediagro
+                      </p>
+                      <p className="text-xs opacity-85 mt-0.5">
+                        {cashOnlyCombos.map(c => c.comboName).join(', ')}
+                      </p>
+                      {hasFinancingPaymentSelected && (
+                        <p className="text-xs font-semibold text-red-300 mt-1">
+                          Has agregado un método con financiamiento/CxC. Retíralo o usa un método de contado para poder cobrar.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
               {intendedMethod && (
                 <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-violet-500/15 border border-violet-500/40 text-violet-200">
                   <CreditCard size={18} className="shrink-0" />
@@ -2959,6 +3681,18 @@ export default function POSPage() {
                 </div>
               )}
 
+              {hasCashOnlyCombo && (
+                <div className="p-3 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 text-sm mb-4 flex items-start gap-2">
+                  <AlertTriangle size={16} className="shrink-0 mt-0.5 text-amber-300" />
+                  <div>
+                    <p className="font-semibold">Incluye combo solo de contado — no aplica con crédito ni Cashea/Crediagro</p>
+                    <p className="text-xs text-amber-200/80 mt-0.5">
+                      {cashOnlyCombos.map(c => c.comboName).join(', ')}. El cobro a crédito será rechazado mientras aplique este combo.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-4">
                 <div>
                   <label className="text-sm text-slate-300 mb-1.5 block">
@@ -3068,6 +3802,7 @@ export default function POSPage() {
                           setCustomerId(clientRifMatch.id);
                           setCustomerName(clientRifMatch.name);
                           setCustomerRif(fmtCustomerRif(clientRifMatch));
+                          setCustomerIsGroupCompany(!!clientRifMatch.isGroupCompany);
                           setShowCreateClient(false);
                           setShowCustomerSearch(false);
                           setCustomerSearch('');
@@ -3587,6 +4322,126 @@ export default function POSPage() {
           </div>
         </div>
       )}
+
+      {/* ═══ Modal liviano: opciones de productos elegibles para un combo ═══ */}
+      {comboOptionsModal && (() => {
+        const q = comboOptionsSearch.trim().toLowerCase();
+        const filtered = comboOptionsProducts.filter((p) => {
+          if (!q) return true;
+          return (
+            String(p.name || '').toLowerCase().includes(q) ||
+            String(p.code || '').toLowerCase().includes(q)
+          );
+        });
+        const liveSuggestion = comboSuggestions.find(s => s.comboId === comboOptionsModal.comboId);
+        const remainingForCombo = liveSuggestion?.remainingRewardQty ?? 0;
+        return (
+          <div
+            className="fixed inset-0 z-[110] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+            onClick={() => setComboOptionsModal(null)}
+          >
+            <div
+              className="bg-slate-800 border border-emerald-500/35 rounded-2xl w-full max-w-lg max-h-[82vh] flex flex-col shadow-2xl overflow-hidden"
+              onClick={e => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-700/60 flex items-start justify-between gap-3 bg-gradient-to-r from-emerald-500/10 to-transparent">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Sparkles size={16} className="text-amber-300 shrink-0" />
+                    <h2 className="text-base font-bold text-white truncate">
+                      {comboOptionsModal.comboName}
+                    </h2>
+                  </div>
+                  {comboOptionsModal.promoText && (
+                    <p className="text-xs text-emerald-300 mt-0.5">{comboOptionsModal.promoText}</p>
+                  )}
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {remainingForCombo > 0
+                      ? `Disponibles en esta factura: hasta ${remainingForCombo} und.`
+                      : 'Cupo de este combo completado en el carrito.'}
+                    {' · '}
+                    {comboOptionsModal.benefitType === 'FIXED_PRICE'
+                      ? `Precio promo $${comboOptionsModal.benefitValue.toFixed(2)}`
+                      : `Descuento -${comboOptionsModal.benefitValue}%`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setComboOptionsModal(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-white shrink-0"
+                  aria-label="Cerrar"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="px-4 py-2.5 border-b border-slate-700/50">
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={comboOptionsSearch}
+                    onChange={e => setComboOptionsSearch(e.target.value)}
+                    placeholder="Filtrar por nombre o código..."
+                    className="input-field !py-2 !pl-9 text-sm w-full"
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                {comboOptionsLoading ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-slate-400 text-sm">
+                    <Loader2 size={18} className="animate-spin text-emerald-400" />
+                    Buscando productos elegibles...
+                  </div>
+                ) : filtered.length === 0 ? (
+                  <div className="py-10 text-center text-slate-500 text-sm">
+                    No se encontraron productos disponibles para este combo.
+                  </div>
+                ) : (
+                  filtered.map((p) => {
+                    const promo = computePromoPrice(p.priceDetal, comboOptionsModal);
+                    const rawStock = sellableStock(p);
+                    const avail = Math.max(0, roundQty2(rawStock - (reservedStock[p.id] || 0)));
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-slate-900/60 border border-slate-700/50 hover:border-emerald-500/40 transition-colors"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-white truncate" title={p.name}>{p.name}</p>
+                          <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-400">
+                            {p.code && <span className="font-mono text-slate-500">{p.code}</span>}
+                            {!p.isService && (
+                              <span className={avail > 0 ? 'text-emerald-400' : 'text-amber-400'}>
+                                Disp: {avail}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[11px] text-slate-500 line-through">${Number(p.priceDetal).toFixed(2)}</div>
+                          <div className="text-sm font-bold text-emerald-400">
+                            ${(promo ?? p.priceDetal).toFixed(2)}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => addSuggestedProduct(p, remainingForCombo <= 1)}
+                          className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 active:scale-95 transition-all"
+                        >
+                          + Agregar
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 
@@ -3946,75 +4801,124 @@ export default function POSPage() {
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
             {cart.length === 0 ? (
               <div className="text-center py-8 text-slate-600 text-sm">Carrito vacio</div>
-            ) : cart.map(item => (
-              <div key={item.productId} className="flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-700/20 border border-slate-700/30">
+            ) : cart.map(item => {
+              const isReward = item.comboRole === 'REWARD';
+              const isTrigger = item.comboRole === 'TRIGGER';
+              const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
+              const totalProdQty = productQtyMap.get(item.productId) ?? item.quantity;
+              return (
+              <div
+                key={item.lineKey}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${isReward ? 'bg-emerald-500/[0.06] border-emerald-500/30' : 'bg-slate-700/20 border-slate-700/30'}`}
+              >
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm text-white line-clamp-2 leading-tight" title={item.name}>{item.name}</p>
-                  <div className="flex items-center gap-2 mt-1">
-                    {editingPriceItemId === item.productId ? (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-sm text-white line-clamp-2 leading-tight" title={item.name}>{item.name}</p>
+                    {isReward && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
+                        title={`Precio promocional aplicado por combo "${item.comboName}"`}
+                      >
+                        <Tag size={10} /> Combo: {item.comboName}
+                      </span>
+                    )}
+                    {isTrigger && (
+                      <span
+                        className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 whitespace-nowrap"
+                        title={item.comboName ? `Activa el combo "${item.comboName}"` : 'Activa combo'}
+                      >
+                        <Sparkles size={10} /> Activa combo
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 mt-1 flex-wrap">
+                    {!isReward && editingPriceItemId === item.lineKey ? (
                       <input
                         type="number"
                         value={editingPriceValue}
                         onChange={e => setEditingPriceValue(e.target.value)}
-                        onBlur={() => confirmPriceOverride(item.productId)}
-                        onKeyDown={e => { if (e.key === 'Enter') confirmPriceOverride(item.productId); if (e.key === 'Escape') setEditingPriceItemId(null); }}
+                        onBlur={() => confirmPriceOverride(item.lineKey)}
+                        onKeyDown={e => { if (e.key === 'Enter') confirmPriceOverride(item.lineKey); if (e.key === 'Escape') setEditingPriceItemId(null); }}
                         className="w-20 px-1.5 py-0.5 rounded bg-slate-800 border border-green-500/50 text-xs text-green-400 text-right focus:outline-none"
                         step="0.01"
                         min="0"
                         autoFocus
                       />
                     ) : (
-                      <span className="text-xs text-green-400">${item.unitPrice.toFixed(2)}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        {isReward && origPrice > item.unitPrice + 0.001 && (
+                          <span className="text-[11px] text-slate-500 line-through">${origPrice.toFixed(2)}</span>
+                        )}
+                        <span className={`text-xs ${isReward ? 'text-emerald-400 font-semibold' : 'text-green-400'}`}>
+                          ${item.unitPrice.toFixed(2)}
+                        </span>
+                      </span>
                     )}
-                    {canOverridePrice && editingPriceItemId !== item.productId && (
-                      <button
-                        onClick={() => { setEditingPriceItemId(item.productId); setEditingPriceValue(item.unitPrice.toString()); }}
-                        className="text-slate-600 hover:text-slate-400"
-                        title="Modificar precio"
-                      >
-                        <MoreHorizontal size={14} />
-                      </button>
+                    {canOverridePrice && editingPriceItemId !== item.lineKey && (
+                      isReward ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="text-slate-700 cursor-not-allowed"
+                          title="Precio promocional de combo — no se puede editar manualmente"
+                        >
+                          <MoreHorizontal size={14} />
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => { setEditingPriceItemId(item.lineKey); setEditingPriceValue(item.unitPrice.toString()); }}
+                          className="text-slate-600 hover:text-slate-400"
+                          title="Modificar precio"
+                        >
+                          <MoreHorizontal size={14} />
+                        </button>
+                      )
                     )}
                     {item.priceOverridden && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/20">Precio modificado</span>
                     )}
                     <span className="text-xs text-slate-600">{IVA_LABELS[item.ivaType]}</span>
-                    <div className="flex items-center gap-0.5 ml-1">
-                      <Percent size={10} className="text-slate-600" />
+                    <div
+                      className="flex items-center gap-0.5 ml-1"
+                      title={isReward ? 'Precio promocional de combo — no admite descuento adicional' : undefined}
+                    >
+                      <Percent size={10} className={isReward ? 'text-slate-700' : 'text-slate-600'} />
                       <input
                         type="number"
-                        value={item.discountPct || ''}
+                        value={isReward ? '' : (item.discountPct || '')}
+                        disabled={isReward}
                         onChange={e => {
+                          if (isReward) return;
                           const v = parseFloat(e.target.value);
                           if (v > 90) setMessage({ type: 'error', text: 'El descuento maximo permitido es 90%.' });
                           const pct = isNaN(v) ? 0 : Math.min(90, Math.max(0, v));
-                          setCart(prev => prev.map(c => c.productId === item.productId ? { ...c, discountPct: pct } : c));
+                          applyCartUpdate(prev => prev.map(c => c.lineKey === item.lineKey ? { ...c, discountPct: pct } : c));
                         }}
                         placeholder="0"
-                        className="w-12 px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-orange-400 text-right focus:outline-none focus:border-orange-500/50"
+                        className={`w-12 px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-orange-400 text-right focus:outline-none focus:border-orange-500/50 ${isReward ? 'opacity-40 cursor-not-allowed' : ''}`}
                         step="0.5"
                         min="0"
                         max="90"
                       />
                     </div>
-                    {item.discountPct > 0 && (
+                    {item.discountPct > 0 && !isReward && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-orange-500/15 text-orange-400 border border-orange-500/20">-{item.discountPct}%</span>
                     )}
                   </div>
-                  {companyConfig?.allowNegativeStock === false && item.quantity > item.stock && (
+                  {companyConfig?.allowNegativeStock === false && !item.isService && totalProdQty > item.stock && (
                     <p className="text-[10px] text-red-400 mt-0.5">Stock disponible: {item.stock}</p>
                   )}
                 </div>
                 <div className="flex items-center gap-1">
-                  <button onClick={() => updateQuantity(item.productId, -1)} className="p-1 rounded hover:bg-slate-600 text-slate-400">
+                  <button onClick={() => updateQuantity(item.lineKey, -1)} className="p-1 rounded hover:bg-slate-600 text-slate-400">
                     <Minus size={14} />
                   </button>
                   <QtyInput
                     value={item.quantity}
-                    onCommit={(q) => setQuantity(item.productId, q)}
+                    onCommit={(q) => setQuantity(item.lineKey, q)}
                     className="w-14 text-center text-sm text-white font-medium bg-slate-800 border border-slate-700 rounded px-1 py-0.5 focus:outline-none focus:border-green-500/50"
                   />
-                  <button onClick={() => updateQuantity(item.productId, 1)} className="p-1 rounded hover:bg-slate-600 text-slate-400">
+                  <button onClick={() => updateQuantity(item.lineKey, 1)} className="p-1 rounded hover:bg-slate-600 text-slate-400">
                     <Plus size={14} />
                   </button>
                 </div>
@@ -4022,12 +4926,16 @@ export default function POSPage() {
                   <span className="block text-sm text-white font-medium">${(item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100)).toFixed(2)}</span>
                   {exchangeRate > 0 && <span className="block text-[10px] text-slate-500">Bs {fmtBs(item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100) * exchangeRate)}</span>}
                 </span>
-                <button onClick={() => removeItem(item.productId)} className="p-1 rounded hover:bg-red-500/20 text-slate-500 hover:text-red-400">
+                <button onClick={() => removeItem(item.lineKey)} className="p-1 rounded hover:bg-red-500/20 text-slate-500 hover:text-red-400">
                   <Trash2 size={14} />
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
+
+          {/* Franja de sugerencias de combo */}
+          {renderComboSuggestions()}
 
           {/* Seller section */}
           {(userSellerName || canSelectSeller) && (
@@ -4064,6 +4972,12 @@ export default function POSPage() {
                 <span className="text-slate-400">${amount.toFixed(2)}</span>
               </div>
             ))}
+            {totalComboSavingsUsd > 0 && (
+              <div className="flex justify-between text-xs text-emerald-400 font-medium">
+                <span className="flex items-center gap-1"><Tag size={11} /> Ahorro por combos</span>
+                <span>-${totalComboSavingsUsd.toFixed(2)}</span>
+              </div>
+            )}
             <div className="flex justify-between text-base font-bold border-t border-slate-700/50 pt-2">
               <span className="text-white">Total USD</span>
               <span className="text-green-400">${totalUsd.toFixed(2)}</span>

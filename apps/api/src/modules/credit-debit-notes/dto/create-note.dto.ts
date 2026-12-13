@@ -1,6 +1,7 @@
 import {
   IsString,
   IsOptional,
+  IsBoolean,
   IsNumber,
   IsArray,
   IsIn,
@@ -72,4 +73,9 @@ export class CreateNoteDto {
   @IsOptional()
   @IsString()
   supplierDocNumber?: string;
+
+  // Autorización por clave dinámica (OVERRIDE_COMBO_RETURN) para permitir devolución parcial que rompe un combo
+  @IsOptional()
+  @IsBoolean()
+  comboReturnAuthorized?: boolean;
 }

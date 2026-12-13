@@ -159,6 +159,16 @@ enum InvoiceType {
   CREDIT_NOTE
 }
 
+enum ComboBenefitType {
+  FIXED_PRICE
+  DISCOUNT_PCT
+}
+
+enum ComboItemRole {
+  TRIGGER
+  REWARD
+}
+
 // PaymentMethod is now a table (see model below) instead of an enum
 
 enum ReceivableType {
@@ -250,6 +260,7 @@ enum DynamicKeyPerm {
   DELETE_SUPPLIER_ADVANCE
   TOGGLE_PRODUCT_SALE
   APPROVE_BANK_TRANSFER
+  OVERRIDE_COMBO_RETURN
 }
 
 enum CashMovementType {
@@ -329,6 +340,8 @@ model CompanyConfig {
   // Opt-in por empresa del módulo de bancos: gatea los enganches automáticos al libro banco.
   // Default false = las demás empresas no ven efecto hasta encenderlo.
   bancosEnabled                  Boolean  @default(false)
+  // Opt-in por empresa: habilita el modulo de Combos y promociones emparejadas en el POS.
+  combosEnabled                  Boolean  @default(false)
   // Datos de Pago Movil que la tienda online muestra en el checkout (van en store/meta.json).
   // Se editan en Tienda > Personalizacion. Vacio = la tienda usa sus datos por defecto.
   storePagoMovilBank             String?
@@ -427,6 +440,7 @@ model User {
   priceLogs               ProductPriceLog[]      @relation("ProductPriceLogUser")
   truckTripsCreated       TruckTrip[]            @relation("TruckTripCreatedBy")
   truckTripsClosed        TruckTrip[]            @relation("TruckTripClosedBy")
+  combosCreated           Combo[]                @relation("ComboCreator")
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
 }
@@ -542,16 +556,20 @@ model Category {
   parent            Category?  @relation("SubCategories", fields: [parentId], references: [id])
   children          Category[] @relation("SubCategories")
   products          Product[]
+  triggerCombos     Combo[]    @relation("ComboTriggerCategory")
+  rewardCombos      Combo[]    @relation("ComboRewardCategory")
   createdAt         DateTime   @default(now())
 }
 
 model Brand {
-  id        String    @id @default(cuid())
-  name      String
-  logoKey   String? // key en Spaces del logo para la tienda online (se exporta al snapshot)
-  bannerKey String? // key en Spaces del banner panorámico para /marcas/[slug] en la tienda online
-  products  Product[]
-  createdAt DateTime  @default(now())
+  id            String    @id @default(cuid())
+  name          String
+  logoKey       String? // key en Spaces del logo para la tienda online (se exporta al snapshot)
+  bannerKey     String? // key en Spaces del banner panorámico para /marcas/[slug] en la tienda online
+  products      Product[]
+  triggerCombos Combo[]   @relation("ComboTriggerBrand")
+  rewardCombos  Combo[]   @relation("ComboRewardBrand")
+  createdAt     DateTime  @default(now())
 }
 
 /// Banners administrables de la tienda online (se exportan al snapshot del CDN).
@@ -1651,9 +1669,17 @@ model InvoiceItem {
   priceOverridden       Boolean @default(false)
   returnedQty           Float   @default(0)
   // Snapshot de Product.isOnSale al facturar (reporte de articulos en oferta vendidos)
-  wasOnSale             Boolean @default(false)
+  wasOnSale             Boolean        @default(false)
+  comboId               String?
+  combo                 Combo?         @relation(fields: [comboId], references: [id], onDelete: SetNull)
+  comboName             String?
+  comboRole             ComboItemRole?
+  comboApplications     Int?
+  comboOriginalPriceUsd Float?
+  comboOriginalPriceBs  Float?
 
   @@index([invoiceId])
+  @@index([comboId])
 }
 
 model Payment {
@@ -2103,10 +2129,13 @@ model CreditDebitNoteItem {
   unitPriceBs  Float
   discountPct  Float           @default(0) // descuento de la línea en la venta (copia de InvoiceItem.discountPct)
   ivaType      IvaType
-  ivaAmount    Float
-  ivaAmountBs  Float
-  totalUsd     Float
-  totalBs      Float
+  ivaAmount     Float
+  ivaAmountBs   Float
+  totalUsd      Float
+  totalBs       Float
+  invoiceItemId String?
+
+  @@index([invoiceItemId])
 }
 
 // ============================================
@@ -3582,4 +3611,44 @@ model TruckTrip {
   @@index([truckId, reportDate])
   @@index([reason, reportDate])
   @@index([status])
+}
+
+// ============================================
+// COMBOS Y PROMOCIONES EMPAREJADAS
+// ============================================
+
+model Combo {
+  id                        String           @id @default(cuid())
+  name                      String
+  promoText                 String?
+  isActive                  Boolean          @default(true)
+  triggerProductIds         String[]         @default([])
+  triggerCategoryId         String?
+  triggerCategory           Category?        @relation("ComboTriggerCategory", fields: [triggerCategoryId], references: [id], onDelete: SetNull)
+  triggerBrandId            String?
+  triggerBrand              Brand?           @relation("ComboTriggerBrand", fields: [triggerBrandId], references: [id], onDelete: SetNull)
+  triggerMinQty             Float            @default(1)
+  rewardProductIds          String[]         @default([])
+  rewardCategoryId          String?
+  rewardCategory            Category?        @relation("ComboRewardCategory", fields: [rewardCategoryId], references: [id], onDelete: SetNull)
+  rewardBrandId             String?
+  rewardBrand               Brand?           @relation("ComboRewardBrand", fields: [rewardBrandId], references: [id], onDelete: SetNull)
+  rewardQty                 Float            @default(1)
+  benefitType               ComboBenefitType @default(FIXED_PRICE)
+  benefitValue              Float
+  startsAt                  DateTime?
+  endsAt                    DateTime?
+  priority                  Int              @default(0)
+  maxApplicationsPerInvoice Int?
+  maxTotalUses              Int?
+  usedCount                 Int              @default(0)
+  cashOnly                  Boolean          @default(false)
+  excludeGroupCompanies     Boolean          @default(true)
+  invoiceItems              InvoiceItem[]
+  createdById               String
+  createdBy                 User             @relation("ComboCreator", fields: [createdById], references: [id])
+  createdAt                 DateTime         @default(now())
+  updatedAt                 DateTime         @updatedAt
+
+  @@index([isActive, priority])
 }

@@ -8,6 +8,7 @@ import { CreateNoteDto } from './dto/create-note.dto';
 import { QueryNotesDto } from './dto/query-notes.dto';
 import { caracasDayStart, caracasDayEnd, caracasDateKey } from '../../common/timezone';
 import { buildPrintAreaGroups } from '../print-jobs/print-area-grouping';
+import { validateComboPartialReturn } from '../combos/combo-engine';
 
 @Injectable()
 export class CreditDebitNotesService {
@@ -15,6 +16,67 @@ export class CreditDebitNotesService {
 
   private round2(n: number) {
     return Math.round(n * 100) / 100;
+  }
+
+  // Atribuye cantidades devueltas a cada InvoiceItem: primero las que tienen invoiceItemId exacto
+  // (soporta líneas divididas del mismo producto por combos) y luego asigna secuencialmente las
+  // históricas (invoiceItemId === null) por productId sin exceder invItem.quantity.
+  private attributeReturnedByInvoiceItemId(
+    invoiceItems: Array<{ id: string; productId: string; quantity: number }>,
+    returnedItems: Array<{ invoiceItemId?: string | null; productId?: string | null; quantity: number }>,
+  ): Map<string, number> {
+    const result = new Map<string, number>();
+    for (const invItem of invoiceItems) {
+      result.set(invItem.id, 0);
+    }
+
+    const legacyByProduct = new Map<string, number>();
+    for (const r of returnedItems) {
+      const qty = r.quantity || 0;
+      if (qty <= 0) continue;
+      if (r.invoiceItemId) {
+        if (result.has(r.invoiceItemId)) {
+          result.set(r.invoiceItemId, this.round2((result.get(r.invoiceItemId) || 0) + qty));
+        }
+      } else if (r.productId) {
+        legacyByProduct.set(r.productId, this.round2((legacyByProduct.get(r.productId) || 0) + qty));
+      }
+    }
+
+    for (const invItem of invoiceItems) {
+      const legacyRemaining = legacyByProduct.get(invItem.productId) || 0;
+      if (legacyRemaining <= 0) continue;
+      const already = result.get(invItem.id) || 0;
+      const capacity = Math.max(0, this.round2(invItem.quantity - already));
+      if (capacity <= 0) continue;
+      const assign = Math.min(capacity, legacyRemaining);
+      result.set(invItem.id, this.round2(already + assign));
+      legacyByProduct.set(invItem.productId, this.round2(legacyRemaining - assign));
+    }
+
+    return result;
+  }
+
+  private async computeReturnedByInvoiceItemId(
+    invoiceId: string,
+    invoiceItems: Array<{ id: string; productId: string; quantity: number }>,
+  ): Promise<Map<string, number>> {
+    const returnedItems = await this.prisma.creditDebitNoteItem.findMany({
+      where: {
+        note: {
+          invoiceId,
+          type: 'NCV',
+          status: 'POSTED',
+          origin: 'MERCHANDISE',
+        },
+      },
+      select: {
+        invoiceItemId: true,
+        productId: true,
+        quantity: true,
+      },
+    });
+    return this.attributeReturnedByInvoiceItemId(invoiceItems, returnedItems);
   }
 
   // Recalcula PurchaseOrder.returnStatus (NONE | PARTIAL | TOTAL) segun las NCC de mercancia
@@ -473,6 +535,7 @@ export class CreditDebitNotesService {
     let ivaBs = 0;
     let totalBs = 0;
     let noteItems: any[] = [];
+    let finalNotes = dto.notes || '';
 
     if (dto.origin === 'MERCHANDISE') {
       if (!dto.items || dto.items.length === 0) {
@@ -511,32 +574,28 @@ export class CreditDebitNotesService {
           }
         }
 
+        const alreadyReturnedByItemId = await this.computeReturnedByInvoiceItemId(
+          dto.invoiceId!,
+          invoice.items,
+        );
+        const returningByItemId = new Map<string, number>();
+
         for (const dtoItem of dto.items) {
           const invItem = invoice.items.find((i) => i.id === dtoItem.invoiceItemId);
           if (!invItem) throw new BadRequestException(`Item ${dtoItem.invoiceItemId} no encontrado en factura`);
 
-          // Check already returned quantities from previous POSTED notes
-          const alreadyReturned = await this.prisma.creditDebitNoteItem.aggregate({
-            where: {
-              note: {
-                invoiceId: dto.invoiceId,
-                type: 'NCV',
-                status: 'POSTED',
-                origin: 'MERCHANDISE',
-              },
-              productId: invItem.productId,
-            },
-            _sum: { quantity: true },
-          });
-          const returnedQty = alreadyReturned._sum.quantity || 0;
-          const availableQty = invItem.quantity - returnedQty;
+          const returnedQty = alreadyReturnedByItemId.get(invItem.id) || 0;
+          const alreadySelected = returningByItemId.get(invItem.id) || 0;
+          const availableQty = this.round2(invItem.quantity - returnedQty - alreadySelected);
 
           if (availableQty <= 0) {
             throw new BadRequestException(`El producto '${invItem.productName}' ya fue devuelto completamente`);
           }
-          if (dtoItem.quantity > availableQty) {
+          if (dtoItem.quantity > availableQty + 0.0001) {
             throw new BadRequestException(`Solo puedes devolver ${availableQty} unidades de '${invItem.productName}'. Ya se devolvieron ${returnedQty}`);
           }
+
+          returningByItemId.set(invItem.id, this.round2(alreadySelected + dtoItem.quantity));
 
           // La NC es COPIA de la línea de factura: mismo precio BASE (sin IVA, sin descuento) y
           // mismo descuento. Los montos netos se calculan IGUAL que la factura
@@ -568,6 +627,7 @@ export class CreditDebitNotesService {
           totalBs += lineTotalBs;
 
           noteItems.push({
+            invoiceItemId: invItem.id,
             productId: invItem.productId,
             productName: invItem.productName,
             productCode: productCodeMap.get(invItem.productId) || '',
@@ -582,6 +642,64 @@ export class CreditDebitNotesService {
             totalUsd: lineTotal,
             totalBs: lineTotalBs,
           });
+        }
+
+        // Validación de devolución parcial que rompe un combo (bloqueo suave con clave dinámica)
+        if (dto.type === 'NCV') {
+          const comboIds = [
+            ...new Set(
+              invoice.items
+                .map((i) => i.comboId)
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ];
+          if (comboIds.length > 0) {
+            const combos = await this.prisma.combo.findMany({
+              where: { id: { in: comboIds } },
+              select: { id: true, triggerMinQty: true, rewardQty: true },
+            });
+            const comboMeta = new Map(
+              combos.map((c) => [c.id, { triggerMinQty: c.triggerMinQty, rewardQty: c.rewardQty }]),
+            );
+            const check = validateComboPartialReturn({
+              invoiceItems: invoice.items.map((invItem) => {
+                const ivaRate = this.getIvaRate(invItem.ivaType);
+                const unitPriceWithIva = this.round2(
+                  (invItem.unitPriceWithoutIva || invItem.unitPrice) *
+                    (1 - (invItem.discountPct || 0) / 100) *
+                    (1 + ivaRate),
+                );
+                return {
+                  id: invItem.id,
+                  productName: invItem.productName,
+                  quantity: invItem.quantity,
+                  unitPriceWithIva,
+                  comboId: invItem.comboId,
+                  comboName: invItem.comboName,
+                  comboRole: invItem.comboRole,
+                  comboOriginalPriceUsd: invItem.comboOriginalPriceUsd,
+                };
+              }),
+              alreadyReturnedByItemId,
+              returningByItemId,
+              comboMeta,
+            });
+
+            if (!check.ok) {
+              if (!dto.comboReturnAuthorized) {
+                const v = check.violations[0];
+                throw new BadRequestException({
+                  code: 'COMBO_PARTIAL_RETURN',
+                  message: `Esta devolución rompe el combo "${v.comboName}": deja ${v.excessRewardQty} und. promocional(es) sin devolver (diferencia $${v.unjustifiedSavingsUsd.toFixed(2)}). Incluye los artículos del combo o autoriza con clave dinámica.`,
+                  violations: check.violations,
+                });
+              }
+              const tag = '[Autorizada devolución parcial de combo]';
+              if (!finalNotes.includes(tag)) {
+                finalNotes = finalNotes.trim() ? `${finalNotes.trim()} ${tag}` : tag;
+              }
+            }
+          }
         }
       } else {
         // Purchase note - fetch PO items
@@ -788,7 +906,7 @@ export class CreditDebitNotesService {
         documentDate: docDate,
         supplierDocNumber: dto.supplierDocNumber || null,
         motivo: dto.type === 'NCV' ? dto.motivo || null : null,
-        notes: dto.notes || null,
+        notes: finalNotes || null,
         createdById: userId,
         items: noteItems.length > 0 ? { create: noteItems } : undefined,
       },
@@ -856,22 +974,12 @@ export class CreditDebitNotesService {
               where: { invoiceId: note.invoiceId, type: 'NCV', origin: 'MERCHANDISE', status: 'POSTED' },
               include: { items: true },
             });
-            const totalReturnedByProduct: Record<string, number> = {};
-            for (const n of allPostedNotes) {
-              for (const item of n.items) {
-                if (item.productId) {
-                  totalReturnedByProduct[item.productId] = (totalReturnedByProduct[item.productId] || 0) + item.quantity;
-                }
-              }
-            }
-            // Add current note items (not yet POSTED at this point)
-            for (const item of note.items) {
-              if (item.productId) {
-                totalReturnedByProduct[item.productId] = (totalReturnedByProduct[item.productId] || 0) + item.quantity;
-              }
-            }
+            const returnedByItemId = this.attributeReturnedByInvoiceItemId(invoice.items, [
+              ...allPostedNotes.flatMap((n) => n.items),
+              ...note.items,
+            ]);
             const allReturned = invoice.items.every(
-              (invItem) => (totalReturnedByProduct[invItem.productId] || 0) >= invItem.quantity
+              (invItem) => (returnedByItemId.get(invItem.id) || 0) >= invItem.quantity - 0.0001,
             );
             await tx.invoice.update({
               where: { id: note.invoiceId },
@@ -880,7 +988,7 @@ export class CreditDebitNotesService {
 
             // Update returnedQty on each InvoiceItem for inventory analysis
             for (const invItem of invoice.items) {
-              const returned = totalReturnedByProduct[invItem.productId] || 0;
+              const returned = returnedByItemId.get(invItem.id) || 0;
               if (returned > 0) {
                 await tx.invoiceItem.update({
                   where: { id: invItem.id },
@@ -901,7 +1009,7 @@ export class CreditDebitNotesService {
                 let keptCostUsd = 0;
                 let keptCostBs = 0;
                 for (const invItem of invoice.items) {
-                  const returned = totalReturnedByProduct[invItem.productId] || 0;
+                  const returned = returnedByItemId.get(invItem.id) || 0;
                   const kept = Math.max(0, invItem.quantity - returned);
                   keptCostUsd += invItem.costUsd * kept;
                   keptCostBs += invItem.costBs * kept;
@@ -1086,31 +1194,17 @@ export class CreditDebitNotesService {
     });
     if (!invoice) throw new NotFoundException('Factura no encontrada');
 
-    const returnedItems = await this.prisma.creditDebitNoteItem.groupBy({
-      by: ['productId'],
-      where: {
-        note: {
-          invoiceId,
-          type: 'NCV',
-          status: 'POSTED',
-          origin: 'MERCHANDISE',
-        },
-      },
-      _sum: { quantity: true },
-    });
-    const returnedMap = new Map(
-      returnedItems.map((r) => [r.productId, r._sum.quantity || 0]),
-    );
+    const returnedMap = await this.computeReturnedByInvoiceItemId(invoiceId, invoice.items);
 
     return invoice.items.map((item) => {
-      const returnedQty = returnedMap.get(item.productId) || 0;
+      const returnedQty = returnedMap.get(item.id) || 0;
       return {
         itemId: item.id,
         productId: item.productId,
         productName: item.productName,
         originalQty: item.quantity,
         returnedQty,
-        availableQty: Math.max(0, item.quantity - returnedQty),
+        availableQty: Math.max(0, this.round2(item.quantity - returnedQty)),
       };
     });
   }
@@ -1217,18 +1311,23 @@ export class CreditDebitNotesService {
               where: { invoiceId: note.invoiceId, type: 'NCV', origin: 'MERCHANDISE', status: 'POSTED', id: { not: id } },
               include: { items: true },
             });
-            const byProduct: Record<string, number> = {};
-            for (const n of remaining) for (const it of n.items) if (it.productId) byProduct[it.productId] = (byProduct[it.productId] || 0) + it.quantity;
             const invoice = await tx.invoice.findUnique({ where: { id: note.invoiceId }, include: { items: true } });
             if (invoice) {
-              const anyRet = invoice.items.some((i) => (byProduct[i.productId] || 0) > 0);
-              const allRet = invoice.items.every((i) => (byProduct[i.productId] || 0) >= i.quantity);
+              const returnedByItemId = this.attributeReturnedByInvoiceItemId(
+                invoice.items,
+                remaining.flatMap((n) => n.items),
+              );
+              const anyRet = invoice.items.some((i) => (returnedByItemId.get(i.id) || 0) > 0);
+              const allRet = invoice.items.every((i) => (returnedByItemId.get(i.id) || 0) >= i.quantity - 0.0001);
               await tx.invoice.update({
                 where: { id: note.invoiceId },
                 data: { status: allRet ? 'RETURNED' : anyRet ? 'PARTIAL_RETURN' : 'PAID' },
               });
               for (const invItem of invoice.items) {
-                await tx.invoiceItem.update({ where: { id: invItem.id }, data: { returnedQty: byProduct[invItem.productId] || 0 } });
+                await tx.invoiceItem.update({
+                  where: { id: invItem.id },
+                  data: { returnedQty: returnedByItemId.get(invItem.id) || 0 },
+                });
               }
             }
           }

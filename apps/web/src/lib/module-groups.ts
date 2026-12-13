@@ -33,6 +33,7 @@ export const MODULE_GROUPS: { group: string; items: { key: string; label: string
       { key: 'chatbot-config', label: 'Chatbot: configuracion (precios, textos, tope)' },
       { key: 'campana-whatsapp', label: 'Campaña de WhatsApp (enviar mensajes y ver resultados)' },
       { key: 'bitacora-precios', label: 'Bitácora de precios (ver quién cambió costos y precios)' },
+      { key: 'combos', label: 'Combos y promociones emparejadas' },
     ],
   },
   {

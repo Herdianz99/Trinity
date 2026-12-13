@@ -153,6 +153,12 @@ export class UpdateCompanyConfigDto {
   @IsBoolean()
   bancosEnabled?: boolean;
 
+  // Opt-in por empresa: habilita el módulo de Combos y promociones emparejadas en el POS.
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  combosEnabled?: boolean;
+
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

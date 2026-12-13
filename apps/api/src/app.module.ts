@@ -90,6 +90,7 @@ import { SearchSynonymsModule } from './modules/search-synonyms/search-synonyms.
 import { ChatbotModule } from './modules/chatbot/chatbot.module';
 import { TotemModule } from './modules/totem/totem.module';
 import { FleetModule } from './modules/fleet/fleet.module';
+import { CombosModule } from './modules/combos/combos.module';
 
 @Module({
   imports: [
@@ -181,6 +182,7 @@ import { FleetModule } from './modules/fleet/fleet.module';
     ChatbotModule,
     TotemModule,
     FleetModule,
+    CombosModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientPortalGuard },

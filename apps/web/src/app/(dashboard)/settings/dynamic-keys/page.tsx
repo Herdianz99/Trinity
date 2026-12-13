@@ -49,6 +49,7 @@ const PERM_LABELS: Record<string, string> = {
   OVERRIDE_CREDIT_BLOCK: 'Autorizar credito con vencidos / sobre cupo',
   TOGGLE_PRODUCT_SALE: 'Activar/bloquear producto para la venta',
   APPROVE_BANK_TRANSFER: 'Aceptar/rechazar traspasos bancarios',
+  OVERRIDE_COMBO_RETURN: 'Autorizar devolución parcial de combo',
 };
 
 const ALL_PERMS = Object.keys(PERM_LABELS);
