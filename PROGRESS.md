@@ -44,7 +44,8 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
-## 🏷️ Módulo de Combos y Promociones Emparejadas (2026-12-13, Sesión 205) — ⏳ LISTO EN GIT (PENDIENTE DE DEPLOY)
+## 🏷️ Módulo de Combos y Promociones Emparejadas (2026-12-13, Sesión 205) — ✅ DESPLEGADO EN MAYOR Y GRANDE (`288580a1`)
+- **Deploy 2026-12-13 en `mayor` (`trebolmayor`, `:4001`/`:3001`) y `grande` (`inversiones`, `:4000`/`:3000`) (`134.209.164.59`, commit `288580a1`):** migración `20261213120000_combos_module` (y `20261211170000_store_banner_image_only` en mayor) aplicadas sin errores, schema auditado OK, API + Web reconstruidos y online, health checks OK. Pendiente de desplegar en el resto de empresas cuando se indique.
 - **Spec y plan:** `docs/superpowers/specs/2026-12-13-modulo-combos-design.md` y `docs/superpowers/plans/2026-12-13-modulo-combos.md`.
 - **BD (migración idempotente `20261213120000_combos_module` + `deploy/fix-schema.sql`):**
   - Enums `ComboBenefitType` (`FIXED_PRICE` / `DISCOUNT_PCT`), `ComboItemRole` (`TRIGGER` / `REWARD`) y `DynamicKeyPerm.OVERRIDE_COMBO_RETURN`.
