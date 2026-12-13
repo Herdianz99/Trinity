@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 interface PrintJobItem {
   code: string;
   supplierRef: string;
+  location?: string | null;
   name: string;
   quantity: number;
 }
@@ -153,12 +154,16 @@ export default function PrintMonitor() {
     }
     lines.push('{{LINE}}');
 
-    // Items: cantidad y nombre destacados, codigo/ref en linea secundaria
+    // Items: cantidad y nombre destacados, codigo/ref y ubicacion (si tiene) en lineas secundarias
     for (const item of job.items) {
       const name = (item.name || 'Producto').toUpperCase();
       lines.push(`{{BOLD}}${item.quantity} x ${name}{{/BOLD}}`);
       const ref = item.supplierRef ? `  Ref: ${item.supplierRef}` : '';
       lines.push(`   Cod: ${item.code || '-'}${ref}`);
+      const loc = (item.location || '').trim();
+      if (loc) {
+        lines.push(`   Ubicacion: ${loc}`);
+      }
     }
 
     lines.push('{{LINE}}');
@@ -411,6 +416,11 @@ export default function PrintMonitor() {
                   Cod: {item.code || '-'}
                   {item.supplierRef ? `   Ref: ${item.supplierRef}` : ''}
                 </div>
+                {item.location?.trim() && (
+                  <div style={{ fontSize: '13px', fontWeight: 'bold' }}>
+                    Ubicacion: {item.location.trim()}
+                  </div>
+                )}
               </div>
             ))}
           </div>

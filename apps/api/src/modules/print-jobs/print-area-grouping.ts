@@ -8,7 +8,7 @@ export interface ComandaItemInput {
 
 export interface PrintAreaGroup {
   printAreaId: string;
-  items: { code: string; supplierRef: string; name: string; quantity: number }[];
+  items: { code: string; supplierRef: string; location: string; name: string; quantity: number }[];
 }
 
 /**
@@ -52,6 +52,7 @@ export async function buildPrintAreaGroups(
     groups[areaId].items.push({
       code: product?.code ?? '',
       supplierRef: product?.supplierRef ?? '',
+      location: product?.location?.trim() ?? '',
       name: item.productName,
       quantity: item.quantity,
     });

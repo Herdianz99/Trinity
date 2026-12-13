@@ -8,7 +8,7 @@ export class PrintJobsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async findPending(printAreaId: string) {
-    return this.prisma.printJob.findMany({
+    const jobs = await this.prisma.printJob.findMany({
       where: {
         printAreaId,
         status: 'PENDING',
@@ -39,6 +39,36 @@ export class PrintJobsService {
       },
       orderBy: { createdAt: 'asc' },
     });
+
+    // Compatibilidad con reimpresiones de comandas creadas antes de guardar `location`:
+    // si algún ítem no trae la propiedad `location`, la completamos por código de producto.
+    const missingCodes = new Set<string>();
+    for (const job of jobs) {
+      if (!Array.isArray(job.items)) continue;
+      for (const raw of job.items as any[]) {
+        if (raw && raw.location === undefined && typeof raw.code === 'string' && raw.code) {
+          missingCodes.add(raw.code);
+        }
+      }
+    }
+    if (missingCodes.size === 0) return jobs;
+
+    const products = await this.prisma.product.findMany({
+      where: { code: { in: Array.from(missingCodes) } },
+      select: { code: true, location: true },
+    });
+    const locByCode = new Map(products.map((p) => [p.code, p.location?.trim() ?? '']));
+
+    return jobs.map((job) => ({
+      ...job,
+      items: Array.isArray(job.items)
+        ? (job.items as any[]).map((raw) =>
+            raw && raw.location === undefined
+              ? { ...raw, location: locByCode.get(raw.code) ?? '' }
+              : raw,
+          )
+        : job.items,
+    }));
   }
 
   async markPrinted(id: string) {
