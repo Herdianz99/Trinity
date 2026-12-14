@@ -884,10 +884,25 @@ export class PurchaseOrdersService {
         const netPayableUsd = round2(amountUsd - islrRetUsd);
         const netPayableBs = round2(netPayableUsd * exchangeRate);
 
-        const dueDate = new Date();
+        // Vencimiento de la CxP: los dias de credito se cuentan desde la fecha de recepcion
+        // (receivedDate); si no se indico, cae a invoiceDate y por ultimo a hoy (Caracas).
+        // Se guarda como date-only (medianoche UTC) igual que el resto de CxP para no correr el dia.
+        const toUtcDateOnly = (d: Date) =>
+          new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+        const originalDate = order.invoiceDate ? toUtcDateOnly(new Date(order.invoiceDate)) : null;
+        const receptionDate = order.receivedDate ? toUtcDateOnly(new Date(order.receivedDate)) : null;
+        const todayKey = caracasDateKey();
+        let dueDate: Date | null = null;
         if (order.isCredit && order.creditDays > 0) {
-          dueDate.setDate(dueDate.getDate() + order.creditDays);
+          const baseDate = receptionDate || originalDate || todayKey;
+          dueDate = new Date(baseDate.getTime());
+          dueDate.setUTCDate(dueDate.getUTCDate() + order.creditDays);
         }
+        const initialStatus = !order.isCredit
+          ? 'PAID'
+          : dueDate && dueDate < todayKey
+            ? 'OVERDUE'
+            : 'PENDING';
 
         const payable = await tx.payable.create({
           data: {
@@ -900,8 +915,10 @@ export class PurchaseOrdersService {
             retentionBs,
             netPayableUsd,
             netPayableBs,
-            dueDate: order.isCredit && order.creditDays > 0 ? dueDate : null,
-            status: order.isCredit ? 'PENDING' : 'PAID',
+            originalDate,
+            receptionDate,
+            dueDate,
+            status: initialStatus,
             paidAmountUsd: order.isCredit ? 0 : netPayableUsd,
             paidAmountBs: order.isCredit ? 0 : netPayableBs,
             paidAt: order.isCredit ? null : processedAt,
