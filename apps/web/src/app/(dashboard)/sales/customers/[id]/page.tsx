@@ -233,18 +233,31 @@ export default function CustomerDetailPage() {
     if (!String(form.rif || '').trim()) {
       setSaveMsg({ type: 'error', text: 'El RIF / Documento del cliente es obligatorio' }); return false;
     }
-    if (Number(form.creditLimit) > 0 && (!Number(form.creditDays) || Number(form.creditDays) <= 0)) {
-      setSaveMsg({ type: 'error', text: 'Con limite de credito, los dias de credito son obligatorios' }); return false;
-    }
-    if (Number(form.creditLimit) > 0 && !String(form.creditAuthorizedBy || '').trim()) {
-      setSaveMsg({ type: 'error', text: 'Con limite de credito, "Autorizado por" es obligatorio' }); return false;
+    if (canEditCredit) {
+      if (Number(form.creditLimit) > 0 && (!Number(form.creditDays) || Number(form.creditDays) <= 0)) {
+        setSaveMsg({ type: 'error', text: 'Con limite de credito, los dias de credito son obligatorios' }); return false;
+      }
+      if (Number(form.creditLimit) > 0 && !String(form.creditAuthorizedBy || '').trim()) {
+        setSaveMsg({ type: 'error', text: 'Con limite de credito, "Autorizado por" es obligatorio' }); return false;
+      }
     }
     setSaving(true); setSaveMsg(null);
     try {
+      const payload: any = { ...form, sellerId: form.sellerId || null, minOrderUsd: Number(form.minOrderUsd) || 0 };
+      if (canEditCredit) {
+        payload.creditLimit = Number(form.creditLimit);
+        payload.creditDays = Number(form.creditDays);
+        payload.creditAuthorizedBy = String(form.creditAuthorizedBy || '').trim() || null;
+      } else {
+        // Sin permiso de credito, no enviar campos de credito para que pueda editar el resto de la ficha.
+        delete payload.creditLimit;
+        delete payload.creditDays;
+        delete payload.creditAuthorizedBy;
+      }
       const res = await fetch(`/api/proxy/customers/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, sellerId: form.sellerId || null, creditLimit: Number(form.creditLimit), creditDays: Number(form.creditDays), minOrderUsd: Number(form.minOrderUsd) || 0 }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
         setSaveMsg({ type: 'success', text: 'Cliente actualizado' });

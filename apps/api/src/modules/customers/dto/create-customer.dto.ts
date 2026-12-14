@@ -68,10 +68,10 @@ export class CreateCustomerDto {
   @IsBoolean()
   isCrucesServicios?: boolean;
 
-  @ApiProperty({ required: false })
+  @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @IsString()
-  creditAuthorizedBy?: string;
+  creditAuthorizedBy?: string | null;
 
   // Monto minimo (USD) para guardar un pedido desde el portal. 0 = sin minimo.
   @ApiProperty({ default: 0, required: false })

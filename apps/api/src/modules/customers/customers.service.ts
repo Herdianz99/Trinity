@@ -303,20 +303,31 @@ export class CustomersService {
     const nextDays = dto.creditDays ?? exists.creditDays;
     const nextAuth = dto.creditAuthorizedBy ?? exists.creditAuthorizedBy;
 
+    // Normaliza null vs "" para evitar falsos positivos cuando el formulario envia "" en un cliente sin credito.
+    const normAuth = (v: string | null | undefined) => (v ?? '').trim();
     const touchesCredit =
-      (dto.creditLimit !== undefined && dto.creditLimit !== exists.creditLimit) ||
-      (dto.creditDays !== undefined && dto.creditDays !== exists.creditDays) ||
-      (dto.creditAuthorizedBy !== undefined && dto.creditAuthorizedBy !== exists.creditAuthorizedBy);
+      (dto.creditLimit !== undefined && Number(dto.creditLimit) !== Number(exists.creditLimit)) ||
+      (dto.creditDays !== undefined && Number(dto.creditDays) !== Number(exists.creditDays)) ||
+      (dto.creditAuthorizedBy !== undefined && normAuth(dto.creditAuthorizedBy) !== normAuth(exists.creditAuthorizedBy));
 
-    if (touchesCredit) await this.assertCanEditCredit(userId);
-    if (nextLimit > 0) this.validateCreditFields(nextLimit, nextDays, nextAuth);
+    if (touchesCredit) {
+      await this.assertCanEditCredit(userId);
+      if (nextLimit > 0) this.validateCreditFields(nextLimit, nextDays, nextAuth);
+    }
 
     const creditChanged =
-      (dto.creditLimit !== undefined && dto.creditLimit !== exists.creditLimit) ||
-      (dto.creditDays !== undefined && dto.creditDays !== exists.creditDays);
+      (dto.creditLimit !== undefined && Number(dto.creditLimit) !== Number(exists.creditLimit)) ||
+      (dto.creditDays !== undefined && Number(dto.creditDays) !== Number(exists.creditDays));
 
     // Sin cambio de coordenadas no se tocan los campos de ubicacion (ni su fecha).
     const { latitude, longitude, locationAccuracyM, ...rest } = dto;
+    if (!touchesCredit) {
+      delete rest.creditLimit;
+      delete rest.creditDays;
+      delete rest.creditAuthorizedBy;
+    } else if (rest.creditAuthorizedBy !== undefined) {
+      rest.creditAuthorizedBy = normAuth(rest.creditAuthorizedBy) || null;
+    }
     const location = this.locationData({ latitude, longitude, locationAccuracyM }, exists);
 
     return this.prisma.customer.update({
