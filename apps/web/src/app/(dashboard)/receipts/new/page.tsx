@@ -50,6 +50,7 @@ interface Customer {
   name: string;
   documentType: string | null;
   rif: string | null;
+  sellerId?: string | null;
 }
 
 interface Supplier {
@@ -317,11 +318,12 @@ export default function NewReceiptPage() {
           const res = await fetch(`/api/proxy/receivables/${preselectedReceivableId}`);
           if (!res.ok) return;
           const receivable = await res.json();
-          // Set entity (customer)
+          // Set entity (customer) y pre-cargar vendedor asignado en su ficha
           if (receivable.customer) {
             setEntityId(receivable.customer.id);
             setEntityName(receivable.customer.name);
             setComboQuery(receivable.customer.name);
+            setSellerId(receivable.customer.sellerId || '');
           } else if (receivable.platformName) {
             setSourceTab('platform');
             setSelectedPlatform(receivable.platformName);
@@ -866,6 +868,11 @@ export default function NewReceiptPage() {
     setEntityName(entity.name);
     setComboQuery(entity.name);
     setComboOpen(false);
+    // En recibos de cobro, pre-selecciona el vendedor asignado en la ficha del cliente
+    // (si no tiene, limpia para no arrastrar el del cliente anterior; editable manualmente).
+    if (isCollection) {
+      setSellerId((entity as Customer).sellerId || '');
+    }
   };
 
   // Clear entity selection
@@ -876,6 +883,7 @@ export default function NewReceiptPage() {
     setComboResults([]);
     setPendingDocs([]);
     setSelectedDocs([]);
+    if (isCollection) setSellerId('');
   };
 
   if (rateLoading) {

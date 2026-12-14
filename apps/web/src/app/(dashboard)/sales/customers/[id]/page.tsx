@@ -440,7 +440,7 @@ export default function CustomerDetailPage() {
                 <option value="">Sin vendedor asignado</option>
                 {sellers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
-              <p className="text-xs text-slate-500 mt-1">Los pedidos que el cliente monte en el portal llevan este vendedor.</p>
+              <p className="text-xs text-slate-500 mt-1">Se asigna a los pedidos del portal y se pre-selecciona en los recibos de cobro del cliente.</p>
             </div>
             <div>
               <label className="text-xs text-slate-400 mb-1 block">Pedido minimo en el portal (USD)</label>
