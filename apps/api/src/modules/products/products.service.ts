@@ -13,7 +13,7 @@ import { StoreExportService } from '../store-export/store-export.service';
 import { IntegrationService } from '../integration/integration.service';
 import { DynamicKeysService } from '../dynamic-keys/dynamic-keys.service';
 import { SetSaleBlockDto } from './dto/set-sale-block.dto';
-import { resolveBregaPct, computeSellingPrices } from '../../common/pricing';
+import { resolveBregaPct, computeSellingPrices, round2 } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { priceAudit, newPriceAuditBatch } from '../../common/price-audit';
 
@@ -517,6 +517,7 @@ export class ProductsService {
               costUsd: true,
               priceDetal: true,
               priceMayor: true,
+              ivaType: true,
               gananciaPct: true,
               bregaApplies: true,
               categoryId: true,
@@ -552,7 +553,9 @@ export class ProductsService {
       supplier: p.supplier?.name || '',
       cost: p.costUsd,
       priceDetal: p.priceDetal,
+      priceDetalWithoutIva: round2(p.priceDetal / (IVA_MULTIPLIERS[p.ivaType] || 1)),
       priceMayor: p.priceMayor,
+      ivaType: p.ivaType,
       priceDetalBs: Math.round(p.priceDetal * rate * 100) / 100,
       bregaPct: Math.round(bregaPct * 100) / 100,
       gananciaPct: Math.round(p.gananciaPct * 100) / 100,

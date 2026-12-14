@@ -35,6 +35,13 @@ export class QueryProductsDto {
   @IsIn(['usd', 'bcv'])
   conditions?: 'usd' | 'bcv';
 
+  // Catalogo con fotos: mostrar precios sin IVA (dividiendo entre el multiplicador de IVA del producto).
+  @ApiProperty({ required: false, description: 'Catalogo con fotos: mostrar precios sin IVA incluido' })
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  excludeIva?: boolean;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()

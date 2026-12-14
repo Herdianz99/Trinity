@@ -13,6 +13,7 @@ import DeactivateProductModal, { formatDeactivation, formatSaleBlock } from '@/c
 
 const CATALOG_EXCLUDED_KEY = 'catalogPhotos.excludedCategories';
 const CATALOG_CONDITIONS_KEY = 'catalogPhotos.withConditions';
+const CATALOG_EXCLUDE_IVA_KEY = 'catalogPhotos.excludeIva';
 type CatalogConditions = '' | 'usd' | 'bcv';
 const CATALOG_CONDITION_OPTIONS: { value: CatalogConditions; label: string; hint?: string }[] = [
   { value: '', label: 'Sin condiciones' },
@@ -89,6 +90,8 @@ export default function ProductsPage() {
   const [catalogExcluded, setCatalogExcluded] = useState<Set<string>>(new Set());
   // Contraportada con las condiciones de pago: sin / "Condiciones $" / "Condiciones BCV" (se recuerda).
   const [catalogConditions, setCatalogConditions] = useState<CatalogConditions>('usd');
+  // Precios con IVA (default) o sin IVA (dividido entre el multiplicador de IVA; se recuerda).
+  const [catalogExcludeIva, setCatalogExcludeIva] = useState(false);
   const [catalogGenerating, setCatalogGenerating] = useState(false);
   const [catalogReadyFile, setCatalogReadyFile] = useState<File | null>(null);
 
@@ -177,6 +180,7 @@ export default function ProductsPage() {
       if (Array.isArray(saved)) setCatalogExcluded(new Set(saved));
     } catch { /* sin storage: todas tildadas */ }
     try { setCatalogConditions(parseCatalogConditions(localStorage.getItem(CATALOG_CONDITIONS_KEY))); } catch { /* ignore */ }
+    try { setCatalogExcludeIva(localStorage.getItem(CATALOG_EXCLUDE_IVA_KEY) === 'true'); } catch { /* ignore */ }
     setShowCatalogModal(true);
   }
 
@@ -200,9 +204,11 @@ export default function ProductsPage() {
     const excluded = Array.from(catalogExcluded);
     if (excluded.length) params.set('excludeCategoryIds', excluded.join(','));
     if (catalogConditions) params.set('conditions', catalogConditions);
+    if (catalogExcludeIva) params.set('excludeIva', 'true');
     try {
       localStorage.setItem(CATALOG_EXCLUDED_KEY, JSON.stringify(excluded));
       localStorage.setItem(CATALOG_CONDITIONS_KEY, catalogConditions || 'none');
+      localStorage.setItem(CATALOG_EXCLUDE_IVA_KEY, catalogExcludeIva ? 'true' : 'false');
     } catch { /* ignore */ }
     const url = `/api/proxy/products/report/catalog-photos/pdf?${params}`;
     const filename = 'Catalogo.pdf';
@@ -625,7 +631,7 @@ export default function ProductsPage() {
                       </button>
                     </div>
                   </div>
-                  <div className="max-h-[50vh] overflow-y-auto rounded-lg border border-slate-700/60 divide-y divide-slate-800">
+                  <div className="max-h-[42vh] overflow-y-auto rounded-lg border border-slate-700/60 divide-y divide-slate-800">
                     {options.map(c => (
                       <label
                         key={c.id}
@@ -661,6 +667,29 @@ export default function ProductsPage() {
                         {o.hint && <span className="text-xs text-slate-500">({o.hint})</span>}
                       </label>
                     ))}
+                  </div>
+                  <p className="mt-4 mb-1.5 text-xs text-slate-400">Precios en el catalogo</p>
+                  <div className="flex items-center gap-5">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="radio"
+                        name="catalog-iva"
+                        checked={!catalogExcludeIva}
+                        onChange={() => setCatalogExcludeIva(false)}
+                        className="border-slate-600 bg-slate-700 accent-indigo-500"
+                      />
+                      <span className="text-sm text-slate-200">Con IVA</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="radio"
+                        name="catalog-iva"
+                        checked={catalogExcludeIva}
+                        onChange={() => setCatalogExcludeIva(true)}
+                        className="border-slate-600 bg-slate-700 accent-indigo-500"
+                      />
+                      <span className="text-sm text-slate-200">Sin IVA</span>
+                    </label>
                   </div>
                 </>
               );

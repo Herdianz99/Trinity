@@ -40,6 +40,7 @@ export class ProductsCatalogPhotosReportService {
     if (query.isActive === false) f.push('Solo desactivados');
     if (query.saleBlocked) f.push('Solo bloqueados para la venta');
     if (query.excludeCategoryIds) f.push('Categorias seleccionadas (segmentado por categoria)');
+    if (query.excludeIva) f.push('Precios sin IVA');
     if (f.length === 0) return 'Todos los articulos (segmentado por categoria)';
     return f.join('  |  ');
   }
@@ -242,7 +243,8 @@ export class ProductsCatalogPhotosReportService {
       ty += 18;
       // Sin existencia: NO mostrar precio (al reponer puede llegar mas caro) -> leyenda "AGOTADO".
       if (it.stock > 0) {
-        const priceUsd = `$${this.fmtNum(it.priceDetal)}`;
+        const displayPrice = activeQuery.excludeIva ? it.priceDetalWithoutIva : it.priceDetal;
+        const priceUsd = `$${this.fmtNum(displayPrice)}`;
         doc.fontSize(10).font('Helvetica-Bold').fillColor('#15803d').text(priceUsd, x + padX, ty, { width: photoBoxW, lineBreak: false });
         // Existencia total (suma de almacenes) a la derecha del precio
         const stockTxt = `Stock: ${this.fmtNum(it.stock, Number.isInteger(it.stock) ? 0 : 2)}`;
@@ -285,7 +287,7 @@ export class ProductsCatalogPhotosReportService {
     // Solo si se eligio "Condiciones $" o "Condiciones BCV" en el modal.
     const conditions = query.conditions ?? (query.withConditions ? 'usd' : null);
     const withConditions = !!conditions;
-    if (conditions) this.drawBackCover(doc, company, conditions);
+    if (conditions) this.drawBackCover(doc, company, conditions, !!activeQuery.excludeIva);
 
     // Paginacion al pie: numera solo las paginas de productos (excluye la contraportada = ultima).
     const range = doc.bufferedPageRange();
@@ -308,9 +310,10 @@ export class ProductsCatalogPhotosReportService {
   // Pagina final: contraportada con las condiciones de pago (contado / credito).
   // usd = "Condiciones $" (-10% / -5%, precios a tasa Binance/Zelle/efectivo),
   // bcv = "Condiciones BCV" (-6% / -3%, precios a tasa BCV); el resto es igual.
-  private drawBackCover(doc: PDFKit.PDFDocument, company: string, conditions: 'usd' | 'bcv') {
+  private drawBackCover(doc: PDFKit.PDFDocument, company: string, conditions: 'usd' | 'bcv', excludeIva = false) {
     const [cashPct, creditPct] = conditions === 'bcv' ? ['-6%', '-3%'] : ['-10%', '-5%'];
-    const rateNote = conditions === 'bcv' ? 'PRECIOS A TASA BCV' : 'PRECIOS A TASA BINANCE, ZELLE O EFECTIVO';
+    const baseRateNote = conditions === 'bcv' ? 'PRECIOS A TASA BCV' : 'PRECIOS A TASA BINANCE, ZELLE O EFECTIVO';
+    const rateNote = excludeIva ? `${baseRateNote}  ·  PRECIOS SIN IVA` : baseRateNote;
     doc.addPage();
     // Anula los margenes de ESTA pagina: dibujamos con coordenadas absolutas (bandas al borde);
     // sin esto PDFKit auto-agrega una pagina en blanco al "desbordar" el margen inferior.
