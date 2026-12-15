@@ -60,6 +60,7 @@
 - **Web (`/config` + `/sales/pos`):**
   - `/config` (sección *Ventas*): nuevo checkbox **"Permitir quitar IVA en el POS (solo cajas no fiscales)"**.
   - `/sales/pos` (escritorio y móvil): interruptor **"Quitar IVA"** / **"Sin IVA activo"** en cabecera del carrito (visible solo si `allowPosExcludeIva` está activo, rol `CASHIER/SUPERVISOR/ADMIN` y la serie no es ya `isVatExempt`; deshabilitado en cajas fiscales con auto-apagado al cambiar a caja fiscal). Actualiza en vivo el precio unitario y total de cada línea (mostrando precio con IVA tachado → precio neto `$8.10` + badge `Sin IVA`), soporta edición manual de precio, descuentos, combos, aparcar/retomar, cotizaciones, contado y crédito.
+- **POS carrito expandido — Ref. proveedor en lugar de código interno (`sales/pos/page.tsx`, `invoices.service.ts`, `combos.service.ts`):** al expandir el panel de cobro (`>= 480px`), las líneas del carrito ahora muestran `Ref. proveedor - Nombre` (`supplierRef`, cuando el artículo tiene referencia) en lugar del código interno `code` (que se conserva intacto en memoria para la impresora fiscal). `retake()` y `GET /combos/active` también devuelven `supplierRef` para cubrir pre-facturas retomadas y productos de combo.
 - **Verificado en local:** `prisma generate` (v5.22.0), `node apps/api/src/common/pricing.check.ts` (**10/10 OK**), `tsc --noEmit` en `apps/api` y `apps/web` y build del API con 0 errores.
 
 ## 🧾 Alerta utilidad mínima + Mercancía recién llegada + Recibos/Catálogo Sin IVA + Fixes (2026-12-14, Sesión 206) — ✅ DESPLEGADO EN LAS 8 EMPRESAS (`002005fb`)

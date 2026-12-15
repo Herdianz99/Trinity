@@ -106,6 +106,7 @@ const fmtBs = (n: number) =>
 interface PosRewardProduct {
   id: string;
   code: string;
+  supplierRef?: string | null;
   name: string;
   priceDetal: number;
   ivaType: string;
@@ -119,6 +120,7 @@ interface CartItem {
   lineKey: string; // clave única por línea (soporta líneas divididas REWARD + normal del mismo productId)
   productId: string;
   code: string;
+  supplierRef?: string | null;
   name: string;
   unitPrice: number;
   originalPrice: number;
@@ -184,6 +186,7 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
         if (existing) {
           existing.quantity = roundQty2(existing.quantity + item.quantity);
           existing.authorizedNegative = existing.authorizedNegative || item.authorizedNegative;
+          if (!existing.supplierRef && item.supplierRef) existing.supplierRef = item.supplierRef;
           if (!existing.categoryId && item.categoryId) existing.categoryId = item.categoryId;
           if (!existing.brandId && item.brandId) existing.brandId = item.brandId;
         } else {
@@ -212,6 +215,7 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
     string,
     {
       code: string;
+      supplierRef: string | null;
       name: string;
       originalPrice: number;
       ivaType: string;
@@ -228,12 +232,14 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
     if (prev) {
       prev.authorizedNegative = prev.authorizedNegative || item.authorizedNegative;
       if (!prev.code && item.code) prev.code = item.code;
+      if (!prev.supplierRef && item.supplierRef) prev.supplierRef = item.supplierRef;
       if (!prev.categoryId && item.categoryId) prev.categoryId = item.categoryId;
       if (!prev.brandId && item.brandId) prev.brandId = item.brandId;
       if (prev.stock === 999 && item.stock !== 999) prev.stock = item.stock;
     } else {
       metaByProduct.set(item.productId, {
         code: item.code,
+        supplierRef: item.supplierRef ?? null,
         name: item.name,
         originalPrice: item.originalPrice,
         ivaType: item.ivaType,
@@ -280,6 +286,7 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
       lineKey: `${prefix}::${seq}`,
       productId: r.productId,
       code: meta.code,
+      supplierRef: meta.supplierRef,
       name: meta.name,
       unitPrice: r.unitPrice,
       originalPrice: meta.originalPrice,
@@ -965,7 +972,7 @@ export default function POSPage() {
 
       const metaMap = new Map<
         string,
-        { categoryId: string | null; brandId: string | null; code?: string; stock?: number; isService?: boolean }
+        { categoryId: string | null; brandId: string | null; code?: string; supplierRef?: string | null; stock?: number; isService?: boolean }
       >();
       const missingIds: string[] = [];
 
@@ -976,6 +983,7 @@ export default function POSPage() {
             categoryId: rp.categoryId,
             brandId: rp.brandId,
             code: rp.code,
+            supplierRef: rp.supplierRef ?? null,
             isService: rp.isService,
           });
         } else {
@@ -997,6 +1005,7 @@ export default function POSPage() {
             categoryId: p.categoryId ?? null,
             brandId: p.brandId ?? null,
             code: p.code || '',
+            supplierRef: p.supplierRef ?? null,
             stock: sellableStock(p),
             isService: !!p.isService,
           });
@@ -1014,6 +1023,7 @@ export default function POSPage() {
             categoryId: m.categoryId,
             brandId: m.brandId,
             code: item.code || m.code || '',
+            supplierRef: item.supplierRef ?? m.supplierRef ?? null,
             stock: m.stock !== undefined ? m.stock : item.stock,
             isService: m.isService !== undefined ? m.isService : item.isService,
           };
@@ -1174,6 +1184,7 @@ export default function POSPage() {
               lineKey: `${item.productId}::${item.comboRole ?? 'LOADED'}::${item.comboId ?? 'none'}::${idx + 1}`,
               productId: item.productId,
               code: item.productCode || '',
+              supplierRef: item.supplierRef || null,
               name: item.productName,
               unitPrice: priceWithIva,
               originalPrice,
@@ -1414,6 +1425,7 @@ export default function POSPage() {
                 ...i,
                 quantity: roundQty2(i.quantity + 1),
                 authorizedNegative: i.authorizedNegative || authorizedNegative,
+                supplierRef: i.supplierRef ?? product.supplierRef ?? null,
                 categoryId: i.categoryId ?? product.categoryId ?? null,
                 brandId: i.brandId ?? product.brandId ?? null,
               }
@@ -1424,6 +1436,7 @@ export default function POSPage() {
         lineKey: `${product.id}::NEW::${Date.now()}`,
         productId: product.id,
         code: product.code || '',
+        supplierRef: product.supplierRef || null,
         name: product.name,
         unitPrice: product.priceDetal,
         originalPrice: product.priceDetal,
@@ -1492,6 +1505,7 @@ export default function POSPage() {
     return {
       id: rp.id,
       code: rp.code,
+      supplierRef: rp.supplierRef ?? null,
       name: rp.name,
       priceDetal: rp.priceDetal,
       ivaType: rp.ivaType,
@@ -2551,6 +2565,7 @@ export default function POSPage() {
           lineKey: `${item.productId}::${item.comboRole ?? 'LOADED'}::${item.comboId ?? 'none'}::${idx + 1}`,
           productId: item.productId,
           code: item.productCode || '',
+          supplierRef: item.supplierRef || null,
           name: item.productName,
           unitPrice: priceWithIva,
           originalPrice,
@@ -4989,11 +5004,11 @@ export default function POSPage() {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <p
                       className="text-sm text-white line-clamp-2 leading-tight"
-                      title={item.code ? `${item.code} - ${item.name}` : item.name}
+                      title={item.supplierRef ? `${item.supplierRef} - ${item.name}` : item.name}
                     >
-                      {showCartCode && item.code ? (
+                      {showCartCode && item.supplierRef ? (
                         <>
-                          <span className="font-mono text-xs text-slate-400">{item.code}</span>
+                          <span className="font-mono text-xs text-slate-400">{item.supplierRef}</span>
                           <span className="text-slate-500"> - </span>
                         </>
                       ) : null}

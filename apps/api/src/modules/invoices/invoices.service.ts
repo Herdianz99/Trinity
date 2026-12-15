@@ -1745,13 +1745,15 @@ export class InvoicesService {
       },
     });
 
-    // Enrich items with product's current priceDetal and catalog ivaType so the POS can
-    // reconstruct the correct price and revert "Sin IVA" regardless of stored EXEMPT items
+    // Enrich items with product's current priceDetal, code, supplierRef and catalog ivaType so the POS can
+    // reconstruct the correct price, display supplierRef and revert "Sin IVA" regardless of stored EXEMPT items
     const productIds = invoice.items.map((i) => i.productId);
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, priceDetal: true, ivaType: true },
+      select: { id: true, code: true, supplierRef: true, priceDetal: true, ivaType: true },
     });
+    const codeMap = new Map(products.map((p) => [p.id, p.code]));
+    const refMap = new Map(products.map((p) => [p.id, p.supplierRef]));
     const priceMap = new Map(products.map((p) => [p.id, p.priceDetal]));
     const ivaTypeMap = new Map(products.map((p) => [p.id, p.ivaType]));
 
@@ -1767,6 +1769,8 @@ export class InvoicesService {
       onlineOrder: onlineOrder ?? null,
       items: invoice.items.map((item) => ({
         ...item,
+        productCode: codeMap.get(item.productId) || null,
+        supplierRef: refMap.get(item.productId) || null,
         priceDetal: priceMap.get(item.productId) ?? null,
         productIvaType: ivaTypeMap.get(item.productId) ?? item.ivaType,
       })),

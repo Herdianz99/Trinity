@@ -30,6 +30,7 @@ export type ComboComputedStatus = 'ACTIVE' | 'SCHEDULED' | 'EXPIRED' | 'PAUSED';
 export interface PosRewardProduct {
   id: string;
   code: string;
+  supplierRef: string | null;
   name: string;
   priceDetal: number;
   ivaType: IvaType;
@@ -521,6 +522,7 @@ export class CombosService {
             select: {
               id: true,
               code: true,
+              supplierRef: true,
               name: true,
               priceDetal: true,
               ivaType: true,
@@ -571,6 +573,7 @@ export class CombosService {
       rewardProducts[p.id] = {
         id: p.id,
         code: p.code,
+        supplierRef: p.supplierRef ?? null,
         name: p.name,
         priceDetal: p.priceDetal,
         ivaType: p.ivaType,
@@ -1011,6 +1014,7 @@ export class CombosService {
             select: {
               id: true,
               code: true,
+              supplierRef: true,
               name: true,
               categoryId: true,
               brandId: true,
@@ -1131,6 +1135,7 @@ export class CombosService {
             select: {
               id: true,
               code: true,
+              supplierRef: true,
               name: true,
               priceDetal: true,
               costUsd: true,
@@ -1148,6 +1153,7 @@ export class CombosService {
             select: {
               id: true,
               code: true,
+              supplierRef: true,
               name: true,
               categoryId: true,
               brandId: true,
