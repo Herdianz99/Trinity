@@ -5,6 +5,8 @@ import {
   computeSellingPrices,
   effectiveGananciaDetalPct,
   isBelowMinGanancia,
+  stripIvaUnitPrice,
+  computeInvoiceLineTotals,
 } from './pricing.ts';
 
 let passed = 0;
@@ -101,6 +103,74 @@ test('consistencia entre computeSellingPrices y effectiveGananciaDetalPct para m
     bregaPct,
   });
   assert.ok(pct !== null && Math.abs(pct - 40) < 0.05, `esperado ~40, recibido ${pct}`);
+});
+
+test('stripIvaUnitPrice quita IVA 16% al caso real GEN00003: $9.40 -> $8.10', () => {
+  assert.strictEqual(stripIvaUnitPrice(9.4, 'GENERAL'), 8.1);
+  assert.strictEqual(stripIvaUnitPrice(11.6, 'GENERAL'), 10);
+  assert.strictEqual(stripIvaUnitPrice(10.8, 'REDUCED'), 10);
+  assert.strictEqual(stripIvaUnitPrice(13.1, 'SPECIAL'), 10);
+  assert.strictEqual(stripIvaUnitPrice(9.4, 'EXEMPT'), 9.4);
+});
+
+test('computeInvoiceLineTotals con excludeIva=true calcula exactamente sin IVA', () => {
+  // 1 unidad de GEN00003 ($9.40 con IVA 16%) -> Base $8.10 + IVA $0.00 = Total $8.10
+  const one = computeInvoiceLineTotals({
+    priceWithIva: 9.4,
+    productIvaType: 'GENERAL',
+    quantity: 1,
+    discountPct: 0,
+    exchangeRate: 100,
+    excludeIva: true,
+    serieIsVatExempt: false,
+  });
+  assert.strictEqual(one.effectiveIvaType, 'EXEMPT');
+  assert.strictEqual(one.baseUnitPrice, 8.1);
+  assert.strictEqual(one.ivaAmount, 0);
+  assert.strictEqual(one.lineIvaBs, 0);
+  assert.strictEqual(one.totalUsd, 8.1);
+  assert.strictEqual(one.lineTotalBs, 810);
+
+  // 10 unidades -> 10 * $8.10 = $81.00 exactos (sin residuo de centavos)
+  const ten = computeInvoiceLineTotals({
+    priceWithIva: 9.4,
+    productIvaType: 'GENERAL',
+    quantity: 10,
+    discountPct: 0,
+    exchangeRate: 100,
+    excludeIva: true,
+    serieIsVatExempt: false,
+  });
+  assert.strictEqual(ten.totalUsd, 81);
+  assert.strictEqual(ten.lineTotalBs, 8100);
+
+  // Con 10% descuento sobre 1 unidad sin IVA -> $8.10 * 0.9 = $7.29
+  const disc = computeInvoiceLineTotals({
+    priceWithIva: 9.4,
+    productIvaType: 'GENERAL',
+    quantity: 1,
+    discountPct: 10,
+    exchangeRate: 100,
+    excludeIva: true,
+    serieIsVatExempt: false,
+  });
+  assert.strictEqual(Math.round(disc.totalUsd * 100) / 100, 7.29);
+  assert.strictEqual(disc.ivaAmount, 0);
+});
+
+test('computeInvoiceLineTotals con excludeIva=false mantiene el IVA normal del producto', () => {
+  const normal = computeInvoiceLineTotals({
+    priceWithIva: 9.4,
+    productIvaType: 'GENERAL',
+    quantity: 1,
+    discountPct: 0,
+    exchangeRate: 100,
+    excludeIva: false,
+    serieIsVatExempt: false,
+  });
+  assert.strictEqual(normal.effectiveIvaType, 'GENERAL');
+  assert.ok(Math.abs(normal.totalUsd - 9.4) < 0.001);
+  assert.ok(normal.ivaAmount > 1.29 && normal.ivaAmount < 1.3);
 });
 
 console.log(`ALL ${passed} PRICING CHECKS PASSED`);

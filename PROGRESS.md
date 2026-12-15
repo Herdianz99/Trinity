@@ -44,6 +44,24 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🏷️ Opción "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales) (2026-12-15, Sesión 207) — ⏳ LOCAL (pendiente deploy en mayor)
+- **Spec y plan:** `docs/superpowers/specs/2026-12-15-pos-quitar-iva-design.md` y `docs/superpowers/plans/2026-12-15-pos-quitar-iva.md`.
+- **BD (migración idempotente `20261215120000_pos_exclude_iva`, espejada en `deploy/fix-schema.sql`):**
+  - `CompanyConfig.allowPosExcludeIva BOOLEAN NOT NULL DEFAULT false` (100% opt-in por empresa; apagado por defecto para no alterar otras empresas).
+  - `Invoice.excludeIva BOOLEAN NOT NULL DEFAULT false` (marca explícita cuando se quita el IVA desde el POS).
+- **Motor puro y pruebas (`apps/api/src/common/pricing.ts` + `pricing.check.ts` 10/10 OK, espejo `apps/web/src/lib/pos-iva.ts`):**
+  - `stripIvaUnitPrice(priceWithIva, ivaType)` redondea la unidad neta a 2 decimales (`round2(price / (1 + rate))`, ej. `GEN00003` `$9.40` con IVA 16% → `$8.10`) y `computeInvoiceLineTotals()` calcula línea/totales sin IVA (`ivaType = 'EXEMPT'`, `ivaAmount = 0`, `totalUsd = lineSubtotal`) sin alterar el flujo normal cuando `excludeIva = false`.
+- **API (`company-config`, `invoices`, `quotations`):**
+  - `UpdateCompanyConfigDto`: campo `allowPosExcludeIva`.
+  - `CreateInvoiceDto` / `CreateQuotationDto`: campo `excludeIva`.
+  - `InvoicesService.assertCanExcludeIva()` aplicado en `create()`, `updateItems()` y `pay()`: exige `config.allowPosExcludeIva === true`, rol `ADMIN | SUPERVISOR | CASHIER` (rechaza `SELLER` con `403`) y caja **no fiscal** (`!serie.isFiscal`, rechaza cajas fiscales con `400`).
+  - `InvoicesService.findOne()` y `retake()` devuelven `productIvaType` del catálogo por ítem para restaurar/revertir el interruptor al retomar pre-facturas; `updateItems()` respeta `dto.cashRegisterId` para permitir que un cajero en caja Nota de Entrega retome una pre-factura de vendedor y active "Quitar IVA".
+  - `QuotationsService.create()` valida y soporta `excludeIva`.
+- **Web (`/config` + `/sales/pos`):**
+  - `/config` (sección *Ventas*): nuevo checkbox **"Permitir quitar IVA en el POS (solo cajas no fiscales)"**.
+  - `/sales/pos` (escritorio y móvil): interruptor **"Quitar IVA"** / **"Sin IVA activo"** en cabecera del carrito (visible solo si `allowPosExcludeIva` está activo, rol `CASHIER/SUPERVISOR/ADMIN` y la serie no es ya `isVatExempt`; deshabilitado en cajas fiscales con auto-apagado al cambiar a caja fiscal). Actualiza en vivo el precio unitario y total de cada línea (mostrando precio con IVA tachado → precio neto `$8.10` + badge `Sin IVA`), soporta edición manual de precio, descuentos, combos, aparcar/retomar, cotizaciones, contado y crédito.
+- **Verificado en local:** `prisma generate` (v5.22.0), `node apps/api/src/common/pricing.check.ts` (**10/10 OK**), `tsc --noEmit` en `apps/api` y `apps/web` y build del API con 0 errores.
+
 ## 🧾 Alerta utilidad mínima + Mercancía recién llegada + Recibos/Catálogo Sin IVA + Fixes (2026-12-14, Sesión 206) — ✅ DESPLEGADO EN LAS 8 EMPRESAS (`002005fb`)
 - **Deploy 2026-12-14 (noche) en las 8 empresas (`002005fb`, 1 empresa a la vez por servidor):** `chica` (`134.209.220.233`, `NODE_OPTIONS=--max-old-space-size=1536`), `mayor` → `grande` (`134.209.164.59`), `total` → `totalturen` (`161.35.52.221`), `aceros` → `acerosmayor` (`147.182.130.6`) y `agrotrac` (`134.122.117.186`). Verificado en las 8: `HEAD=002005fb`, migración `20261214200000_min_ganancia_alert` (más migraciones pendientes de Combos/Banners/Cruces donde faltaban) aplicada sin errores, `CompanyConfig.minGananciaAlertPct = 0` verificado en BD, `/health` `database: ok`, Web `/login` HTTP `200` y `/inventory-analysis/recent-arrivals` HTTP `401` (activo).
 - **Recibos de Cobro (`apps/web/src/app/(dashboard)/receipts/new/page.tsx`):** al seleccionar un cliente desde el buscador o al entrar desde una CxC (`?receivableId=...`), el campo **Vendedor** se pre-selecciona automáticamente con el `sellerId` asignado en la ficha del cliente (`Customer.sellerId`). Al limpiar o cambiar de cliente sin vendedor asignado, el campo se limpia a `"Sin vendedor"` para no arrastrar el vendedor del cliente anterior. Sigue siendo editable manualmente y conserva el vendedor guardado al editar un borrador (`?draftId=...`).

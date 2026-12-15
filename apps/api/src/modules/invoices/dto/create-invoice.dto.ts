@@ -69,6 +69,11 @@ export class CreateInvoiceDto {
   @IsString()
   intendedPaymentMethodId?: string;
 
+  @ApiProperty({ required: false, description: 'Quitar IVA a los artículos desde el POS (opt-in por empresa, solo cajas no fiscales)' })
+  @IsOptional()
+  @IsBoolean()
+  excludeIva?: boolean;
+
   @ApiProperty({ type: [CreateInvoiceItemDto] })
   @IsArray()
   @ValidateNested({ each: true })

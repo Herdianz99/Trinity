@@ -9,7 +9,7 @@ import { writeCashLedger } from '../../common/cash-ledger';
 import { recordPaymentToBank, removeBankMovements } from '../../common/bank-ledger';
 import { syncExhibitionAfterSale } from '../../common/exhibition-sync';
 import { PrismaService } from '../../prisma/prisma.service';
-import { resolveBregaPct, effectiveCost } from '../../common/pricing';
+import { resolveBregaPct, effectiveCost, computeInvoiceLineTotals } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { CreateInvoiceDto, CreateInvoiceItemDto } from './dto/create-invoice.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
@@ -52,6 +52,33 @@ export class InvoicesService {
     private readonly prisma: PrismaService,
     private readonly combosService: CombosService,
   ) {}
+
+  /**
+   * Valida si el usuario/empresa/caja pueden aplicar la opción "Quitar IVA" desde el POS.
+   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN,
+   * y únicamente cajas NO fiscales (Notas de Entrega).
+   */
+  private assertCanExcludeIva(
+    config: { allowPosExcludeIva?: boolean | null } | null,
+    user: { role: UserRole },
+    serie: { isFiscal?: boolean | null } | null | undefined,
+  ) {
+    if (!config?.allowPosExcludeIva) {
+      throw new BadRequestException(
+        'La opción "Quitar IVA" en el POS no está habilitada para esta empresa.',
+      );
+    }
+    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+      throw new ForbiddenException(
+        'Solo cajeros, supervisores o administradores pueden quitar el IVA en el POS.',
+      );
+    }
+    if (serie?.isFiscal) {
+      throw new BadRequestException(
+        'No se puede aplicar "Quitar IVA" en una caja fiscal. Desmarca "Quitar IVA" o usa una caja no fiscal (Nota de Entrega).',
+      );
+    }
+  }
 
   private async resolveInvoiceItemsWithCombos(
     dtoItems: CreateInvoiceItemDto[],
@@ -335,12 +362,13 @@ export class InvoicesService {
     const products = productIds.length > 0
       ? await this.prisma.product.findMany({
           where: { id: { in: productIds } },
-          select: { id: true, code: true, supplierRef: true, priceDetal: true },
+          select: { id: true, code: true, supplierRef: true, priceDetal: true, ivaType: true },
         })
       : [];
     const codeMap = new Map(products.map(p => [p.id, p.code]));
     const refMap = new Map(products.map(p => [p.id, p.supplierRef]));
     const priceMap = new Map(products.map(p => [p.id, p.priceDetal]));
+    const ivaTypeMap = new Map(products.map(p => [p.id, p.ivaType]));
 
     // Caja de cada pago: el pago NO guarda cashSessionId, pero el libro mayor de caja
     // (CashLedgerEntry) si — al cobrar se escribio una fila SALE_PAYMENT por metodo con la
@@ -374,6 +402,7 @@ export class InvoicesService {
         productCode: codeMap.get(item.productId) || null,
         supplierRef: refMap.get(item.productId) || null,
         priceDetal: priceMap.get(item.productId) ?? null,
+        productIvaType: ivaTypeMap.get(item.productId) ?? item.ivaType,
       })),
       receivables: invoice.receivables.map(r => ({
         ...r,
@@ -457,6 +486,15 @@ export class InvoicesService {
       sellerId = dto.sellerId || userSeller?.id || null;
     }
 
+    const excludeIva = !!dto.excludeIva;
+    if (excludeIva) {
+      const registerSerie = await this.prisma.serie.findUnique({
+        where: { cashRegisterId },
+        select: { isFiscal: true, isVatExempt: true },
+      });
+      this.assertCanExcludeIva(config, user, registerSerie);
+    }
+
     // Fetch products and calculate totals
     const productIds = dto.items.map((i) => i.productId);
     const products = await this.prisma.product.findMany({
@@ -494,13 +532,6 @@ export class InvoicesService {
       if (priceWithIva == null || priceWithIva <= 0) {
         throw new BadRequestException(`El articulo "${product.name}" no puede facturarse con precio 0 (la maquina fiscal lo rechaza). Configurale un precio.`);
       }
-      const originalIvaRate = IVA_RATES[product.ivaType] || 0;
-      // At pre-invoice creation, use the product's original IVA type
-      // VAT exemption will be applied at payment time based on the cashier's serie
-      const effectiveIvaType = product.ivaType;
-      const ivaRate = IVA_RATES[effectiveIvaType] || 0;
-      const ivaMultiplier = 1 + originalIvaRate;
-      const baseUnitPrice = priceWithIva / ivaMultiplier;
 
       // Apply line discount
       const discountPct = resolved.discountPct || 0;
@@ -508,19 +539,18 @@ export class InvoicesService {
       if (discountPct > 90) {
         throw new BadRequestException(`El descuento maximo permitido es 90% (articulo "${product.name}").`);
       }
-      const discountMultiplier = 1 - discountPct / 100;
-      const discountedBasePrice = baseUnitPrice * discountMultiplier;
-      const lineSubtotal = discountedBasePrice * resolved.quantity;
-      const ivaAmount = lineSubtotal * ivaRate;
 
-      // Bs driven: calculate from Bs subtotal to match fiscal printer
-      const lineSubtotalBs = Math.round(lineSubtotal * rate.rate * 100) / 100;
-      const lineIvaBs = Math.round(lineSubtotalBs * ivaRate * 100) / 100;
-      const lineTotalBs = Math.round((lineSubtotalBs + lineIvaBs) * 100) / 100;
-
-      // unitPriceWithoutIva = base price WITHOUT discount (for reference)
-      const unitPriceWithoutIva = priceWithIva / ivaMultiplier;
-      const unitPriceWithoutIvaBs = Math.round(unitPriceWithoutIva * rate.rate * 100) / 100;
+      // At pre-invoice creation, use the product's original IVA type unless excludeIva is active.
+      // Serie VAT exemption is applied at payment time based on the cashier's serie.
+      const lineCalc = computeInvoiceLineTotals({
+        priceWithIva,
+        productIvaType: product.ivaType,
+        quantity: resolved.quantity,
+        discountPct,
+        exchangeRate: rate.rate,
+        excludeIva,
+        serieIsVatExempt: false,
+      });
 
       // costUsd guardado en la factura = costo efectivo (con brecha si aplica). Clave para el margen.
       const bregaPct = resolveBregaPct({
@@ -535,24 +565,25 @@ export class InvoicesService {
           ? Math.round(resolved.comboOriginalPriceUsd * rate.rate * 100) / 100
           : null;
 
-      subtotalUsd += lineSubtotal;
-      subtotalBsAccum += lineSubtotalBs;
-      ivaBsAccum += lineIvaBs;
-      ivaBreakdown[product.ivaType] = (ivaBreakdown[product.ivaType] || 0) + ivaAmount;
+      subtotalUsd += lineCalc.lineSubtotal;
+      subtotalBsAccum += lineCalc.lineSubtotalBs;
+      ivaBsAccum += lineCalc.lineIvaBs;
+      ivaBreakdown[lineCalc.effectiveIvaType] =
+        (ivaBreakdown[lineCalc.effectiveIvaType] || 0) + lineCalc.ivaAmount;
 
       itemsData.push({
         productId: product.id,
         productName: product.name,
         quantity: resolved.quantity,
-        unitPrice: baseUnitPrice,
-        ivaType: product.ivaType,
-        ivaAmount,
-        totalUsd: lineSubtotal + ivaAmount,
-        unitPriceBs: Math.round(baseUnitPrice * rate.rate * 100) / 100,
-        ivaAmountBs: lineIvaBs,
-        totalBs: lineTotalBs,
-        unitPriceWithoutIva,
-        unitPriceWithoutIvaBs,
+        unitPrice: lineCalc.baseUnitPrice,
+        ivaType: lineCalc.effectiveIvaType,
+        ivaAmount: lineCalc.ivaAmount,
+        totalUsd: lineCalc.totalUsd,
+        unitPriceBs: lineCalc.unitPriceBs,
+        ivaAmountBs: lineCalc.lineIvaBs,
+        totalBs: lineCalc.lineTotalBs,
+        unitPriceWithoutIva: lineCalc.unitPriceWithoutIva,
+        unitPriceWithoutIvaBs: lineCalc.unitPriceWithoutIvaBs,
         discountPct,
         costUsd,
         costBs,
@@ -578,6 +609,7 @@ export class InvoicesService {
         cashRegisterId,
         customerId,
         status: 'PENDING',
+        excludeIva,
         subtotalUsd: Math.round(subtotalUsd * 100) / 100,
         ivaUsd: Math.round(totalIva * 100) / 100,
         totalUsd: Math.round(totalUsd * 100) / 100,
@@ -993,6 +1025,12 @@ export class InvoicesService {
     }
     if (!paymentSerie.isActive) {
       throw new BadRequestException('La serie de la caja del cajero está desactivada');
+    }
+
+    // Blindaje: una factura marcada "Quitar IVA" desde el POS nunca puede cobrarse en una caja fiscal
+    // ni cuando la empresa desactivó la función.
+    if (invoice.excludeIva) {
+      this.assertCanExcludeIva(config, user, paymentSerie);
     }
 
     // If payment serie is VAT exempt, calculate effective totals without IVA
@@ -1707,14 +1745,15 @@ export class InvoicesService {
       },
     });
 
-    // Enrich items with product's current priceDetal so the POS can
-    // reconstruct the correct price regardless of the serie's VAT exemption
+    // Enrich items with product's current priceDetal and catalog ivaType so the POS can
+    // reconstruct the correct price and revert "Sin IVA" regardless of stored EXEMPT items
     const productIds = invoice.items.map((i) => i.productId);
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, priceDetal: true },
+      select: { id: true, priceDetal: true, ivaType: true },
     });
     const priceMap = new Map(products.map((p) => [p.id, p.priceDetal]));
+    const ivaTypeMap = new Map(products.map((p) => [p.id, p.ivaType]));
 
     // Si la factura proviene de un pedido de la tienda online, adjuntar sus datos para el
     // banner del cajero (Ref. Pago Movil + captura del comprobante).
@@ -1729,6 +1768,7 @@ export class InvoicesService {
       items: invoice.items.map((item) => ({
         ...item,
         priceDetal: priceMap.get(item.productId) ?? null,
+        productIvaType: ivaTypeMap.get(item.productId) ?? item.ivaType,
       })),
     };
   }
@@ -1776,10 +1816,20 @@ export class InvoicesService {
       }
     }
 
-    // Get serie for VAT exempt check
+    // Usar la caja que envía el cajero en el POS si viene informada (ej. vendedor aparcó en una caja
+    // por defecto y cajero retoma desde una caja no fiscal para quitar IVA).
+    const effectiveCashRegisterId = dto.cashRegisterId || invoice.cashRegisterId;
+
+    // Get serie for VAT exempt / fiscal check
     const invoiceSerie = await this.prisma.serie.findUnique({
-      where: { cashRegisterId: invoice.cashRegisterId },
+      where: { cashRegisterId: effectiveCashRegisterId },
     });
+
+    const nextExcludeIva =
+      dto.excludeIva !== undefined ? !!dto.excludeIva : invoice.excludeIva;
+    if (nextExcludeIva) {
+      this.assertCanExcludeIva(config, user, invoiceSerie);
+    }
 
     // Fetch products and calculate totals
     const productIds = dto.items.map((i) => i.productId);
@@ -1817,11 +1867,6 @@ export class InvoicesService {
       if (priceWithIva == null || priceWithIva <= 0) {
         throw new BadRequestException(`El articulo "${product.name}" no puede facturarse con precio 0 (la maquina fiscal lo rechaza). Configurale un precio.`);
       }
-      const originalIvaRate = IVA_RATES[product.ivaType] || 0;
-      const effectiveIvaType = invoiceSerie?.isVatExempt ? 'EXEMPT' : product.ivaType;
-      const ivaRate = IVA_RATES[effectiveIvaType] || 0;
-      const ivaMultiplier = 1 + originalIvaRate;
-      const baseUnitPrice = priceWithIva / ivaMultiplier;
 
       // Apply line discount
       const discountPct = resolved.discountPct || 0;
@@ -1829,18 +1874,17 @@ export class InvoicesService {
       if (discountPct > 90) {
         throw new BadRequestException(`El descuento maximo permitido es 90% (articulo "${product.name}").`);
       }
-      const discountMultiplier = 1 - discountPct / 100;
-      const discountedBasePrice = baseUnitPrice * discountMultiplier;
-      const lineSubtotal = discountedBasePrice * resolved.quantity;
-      const ivaAmount = lineSubtotal * ivaRate;
 
-      // Bs driven: calculate from Bs subtotal to match fiscal printer
-      const lineSubtotalBs = Math.round(lineSubtotal * rate.rate * 100) / 100;
-      const lineIvaBs = Math.round(lineSubtotalBs * ivaRate * 100) / 100;
-      const lineTotalBs = Math.round((lineSubtotalBs + lineIvaBs) * 100) / 100;
+      const lineCalc = computeInvoiceLineTotals({
+        priceWithIva,
+        productIvaType: product.ivaType,
+        quantity: resolved.quantity,
+        discountPct,
+        exchangeRate: rate.rate,
+        excludeIva: nextExcludeIva,
+        serieIsVatExempt: !!invoiceSerie?.isVatExempt,
+      });
 
-      const unitPriceWithoutIva = priceWithIva / ivaMultiplier;
-      const unitPriceWithoutIvaBs = Math.round(unitPriceWithoutIva * rate.rate * 100) / 100;
       const bregaPct = resolveBregaPct({
         bregaApplies: product.bregaApplies,
         categoryBregaPct: product.categoryId ? (catBregaMap.get(product.categoryId) ?? 0) : 0,
@@ -1853,24 +1897,25 @@ export class InvoicesService {
           ? Math.round(resolved.comboOriginalPriceUsd * rate.rate * 100) / 100
           : null;
 
-      subtotalUsd += lineSubtotal;
-      subtotalBsAccum += lineSubtotalBs;
-      ivaBsAccum += lineIvaBs;
-      ivaBreakdown[effectiveIvaType] = (ivaBreakdown[effectiveIvaType] || 0) + ivaAmount;
+      subtotalUsd += lineCalc.lineSubtotal;
+      subtotalBsAccum += lineCalc.lineSubtotalBs;
+      ivaBsAccum += lineCalc.lineIvaBs;
+      ivaBreakdown[lineCalc.effectiveIvaType] =
+        (ivaBreakdown[lineCalc.effectiveIvaType] || 0) + lineCalc.ivaAmount;
 
       itemsData.push({
         productId: product.id,
         productName: product.name,
         quantity: resolved.quantity,
-        unitPrice: baseUnitPrice,
-        ivaType: effectiveIvaType,
-        ivaAmount,
-        totalUsd: lineSubtotal + ivaAmount,
-        unitPriceBs: Math.round(baseUnitPrice * rate.rate * 100) / 100,
-        ivaAmountBs: lineIvaBs,
-        totalBs: lineTotalBs,
-        unitPriceWithoutIva,
-        unitPriceWithoutIvaBs,
+        unitPrice: lineCalc.baseUnitPrice,
+        ivaType: lineCalc.effectiveIvaType,
+        ivaAmount: lineCalc.ivaAmount,
+        totalUsd: lineCalc.totalUsd,
+        unitPriceBs: lineCalc.unitPriceBs,
+        ivaAmountBs: lineCalc.lineIvaBs,
+        totalBs: lineCalc.lineTotalBs,
+        unitPriceWithoutIva: lineCalc.unitPriceWithoutIva,
+        unitPriceWithoutIvaBs: lineCalc.unitPriceWithoutIvaBs,
         discountPct,
         costUsd,
         costBs,
@@ -1910,7 +1955,9 @@ export class InvoicesService {
         where: { id },
         data: {
           customerId,
+          cashRegisterId: effectiveCashRegisterId,
           sellerId: dto.sellerId || invoice.sellerId,
+          excludeIva: nextExcludeIva,
           subtotalUsd: Math.round(subtotalUsd * 100) / 100,
           ivaUsd: Math.round(totalIva * 100) / 100,
           totalUsd: Math.round(totalUsd * 100) / 100,

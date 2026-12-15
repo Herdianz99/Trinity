@@ -112,6 +112,12 @@ export class UpdateCompanyConfigDto {
   @IsBoolean()
   customerLocationInPos?: boolean;
 
+  // Opt-in por empresa: permite quitar el IVA a los articulos en el POS (solo cajas no fiscales).
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  allowPosExcludeIva?: boolean;
+
   // Portal de pedidos para clientes (rol CLIENT).
   @ApiProperty({ required: false })
   @IsOptional()

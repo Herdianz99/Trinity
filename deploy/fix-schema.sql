@@ -3618,3 +3618,7 @@ CREATE INDEX IF NOT EXISTS "CreditDebitNoteItem_invoiceItemId_idx" ON "CreditDeb
 
 -- Alerta de utilidad minima por articulo (opt-in por empresa; 0 = desactivada)
 ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "minGananciaAlertPct" DOUBLE PRECISION NOT NULL DEFAULT 0;
+
+-- Opcion "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales)
+ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "allowPosExcludeIva" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "excludeIva" BOOLEAN NOT NULL DEFAULT false;

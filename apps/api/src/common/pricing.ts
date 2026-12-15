@@ -5,6 +5,92 @@ export function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+export const IVA_RATE_BY_TYPE: Record<string, number> = {
+  EXEMPT: 0,
+  REDUCED: 0.08,
+  GENERAL: 0.16,
+  SPECIAL: 0.31,
+};
+
+/**
+ * Quita el IVA de un precio que ya incluye IVA y lo redondea a 2 decimales.
+ * Ej: GEN00003 a $9.40 con IVA GENERAL (16%) -> round2(9.40 / 1.16) = $8.10.
+ * Para artículos EXEMPT (0%) devuelve el mismo precio redondeado a 2 decimales.
+ */
+export function stripIvaUnitPrice(priceWithIva: number, ivaType: string): number {
+  const rate = IVA_RATE_BY_TYPE[ivaType] || 0;
+  if (rate <= 0) return round2(priceWithIva);
+  return round2(priceWithIva / (1 + rate));
+}
+
+export interface InvoiceLineCalcInput {
+  priceWithIva: number;
+  productIvaType: string;
+  quantity: number;
+  discountPct: number;
+  exchangeRate: number;
+  excludeIva: boolean;
+  serieIsVatExempt: boolean;
+}
+
+export interface InvoiceLineCalcResult {
+  effectiveIvaType: string;
+  baseUnitPrice: number;
+  unitPriceBs: number;
+  unitPriceWithoutIva: number;
+  unitPriceWithoutIvaBs: number;
+  lineSubtotal: number;
+  ivaAmount: number;
+  totalUsd: number;
+  lineSubtotalBs: number;
+  lineIvaBs: number;
+  lineTotalBs: number;
+}
+
+/**
+ * Calcula los montos USD/Bs de una línea de factura.
+ * - Cuando `excludeIva === true`, el precio unitario neto se redondea a 2 decimales
+ *   (`stripIvaUnitPrice`) para que `precioUnitario × cantidad` cuadre exacto al centavo
+ *   con lo mostrado en el POS, y la línea queda `EXEMPT` con IVA = 0.
+ * - Cuando `excludeIva === false`, conserva exactamente la fórmula histórica de Trinity.
+ */
+export function computeInvoiceLineTotals(args: InvoiceLineCalcInput): InvoiceLineCalcResult {
+  const originalIvaRate = IVA_RATE_BY_TYPE[args.productIvaType] || 0;
+  const ivaMultiplier = 1 + originalIvaRate;
+  const effectiveIvaType =
+    args.excludeIva || args.serieIsVatExempt ? 'EXEMPT' : args.productIvaType;
+  const ivaRate = IVA_RATE_BY_TYPE[effectiveIvaType] || 0;
+
+  const baseUnitPrice = args.excludeIva
+    ? stripIvaUnitPrice(args.priceWithIva, args.productIvaType)
+    : args.priceWithIva / ivaMultiplier;
+
+  const discountMultiplier = 1 - (args.discountPct || 0) / 100;
+  const discountedBasePrice = baseUnitPrice * discountMultiplier;
+  const lineSubtotal = discountedBasePrice * args.quantity;
+  const ivaAmount = lineSubtotal * ivaRate;
+
+  // Bs driven: calcular desde subtotal Bs redondeado para cuadrar con impresora fiscal
+  const lineSubtotalBs = round2(lineSubtotal * args.exchangeRate);
+  const lineIvaBs = round2(lineSubtotalBs * ivaRate);
+  const lineTotalBs = round2(lineSubtotalBs + lineIvaBs);
+  const unitPriceBs = round2(baseUnitPrice * args.exchangeRate);
+
+  return {
+    effectiveIvaType,
+    baseUnitPrice,
+    unitPriceBs,
+    unitPriceWithoutIva: baseUnitPrice,
+    unitPriceWithoutIvaBs: unitPriceBs,
+    lineSubtotal,
+    ivaAmount,
+    totalUsd: lineSubtotal + ivaAmount,
+    lineSubtotalBs,
+    lineIvaBs,
+    lineTotalBs,
+  };
+}
+
 /**
  * Brecha efectiva a aplicar a un producto.
  * Regla: si el producto no lleva brecha -> 0; si la categoría raíz tiene brecha>0 -> esa; si no -> la global.

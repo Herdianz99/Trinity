@@ -108,6 +108,7 @@ interface CompanyConfig {
   allowNegativeStock: boolean;
   requireCustomerAddress: boolean;
   customerLocationInPos: boolean;
+  allowPosExcludeIva: boolean;
   clientPortalEnabled: boolean;
   whatsappCampaignEnabled: boolean;
   groupAutoConsumptionExpense: boolean;
@@ -156,6 +157,7 @@ export default function ConfigPage() {
     allowNegativeStock: true,
     requireCustomerAddress: false,
     customerLocationInPos: false,
+    allowPosExcludeIva: false,
     clientPortalEnabled: false,
     whatsappCampaignEnabled: false,
     groupAutoConsumptionExpense: false,
@@ -329,6 +331,7 @@ export default function ConfigPage() {
           allowNegativeStock: data.allowNegativeStock ?? true,
           requireCustomerAddress: data.requireCustomerAddress ?? false,
           customerLocationInPos: data.customerLocationInPos ?? false,
+          allowPosExcludeIva: data.allowPosExcludeIva ?? false,
           clientPortalEnabled: data.clientPortalEnabled ?? false,
           whatsappCampaignEnabled: data.whatsappCampaignEnabled ?? false,
           groupAutoConsumptionExpense: data.groupAutoConsumptionExpense ?? false,
@@ -428,6 +431,7 @@ export default function ConfigPage() {
           allowNegativeStock: config.allowNegativeStock,
           requireCustomerAddress: config.requireCustomerAddress,
           customerLocationInPos: config.customerLocationInPos,
+          allowPosExcludeIva: config.allowPosExcludeIva,
           clientPortalEnabled: config.clientPortalEnabled,
           whatsappCampaignEnabled: config.whatsappCampaignEnabled,
           groupAutoConsumptionExpense: config.groupAutoConsumptionExpense,
@@ -1208,6 +1212,18 @@ export default function ConfigPage() {
                 <div>
                   <span className="text-sm text-white">Ubicacion GPS en el cliente del POS</span>
                   <p className="text-xs text-slate-500">Si esta activado, el formulario de cliente del POS muestra el boton "Tomar ubicacion" para despachos</p>
+                </div>
+              </label>
+              <label className="flex items-center gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={config.allowPosExcludeIva}
+                  onChange={(e) => handleChange('allowPosExcludeIva', e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
+                />
+                <div>
+                  <span className="text-sm text-white">Permitir quitar IVA en el POS (solo cajas no fiscales)</span>
+                  <p className="text-xs text-slate-500">Habilita un interruptor en el POS (solo para cajeros, supervisores y administradores en cajas no fiscales / Notas de Entrega) para quitar el IVA a los artículos antes de facturar</p>
                 </div>
               </label>
               <label className="flex items-center gap-3 cursor-pointer">

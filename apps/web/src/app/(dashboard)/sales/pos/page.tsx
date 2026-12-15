@@ -44,6 +44,11 @@ import {
   type AppliedComboSummary,
   type ComboSuggestion,
 } from '@/lib/combo-engine';
+import {
+  stripIvaUnitPrice,
+  netToInternalPriceWithIva,
+  canRoleExcludeIva,
+} from '@/lib/pos-iva';
 import { useNavGuard } from '@/components/nav-guard';
 import SeniatModal from '@/components/seniat-modal';
 import { LostSaleModal } from '@/components/lost-sale-modal';
@@ -504,7 +509,7 @@ export default function POSPage() {
   const [userId, setUserId] = useState('');
   const [userRole, setUserRole] = useState('');
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
-  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; defaultCustomerId?: string | null; combosEnabled?: boolean } | null>(null);
+  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; allowPosExcludeIva?: boolean; defaultCustomerId?: string | null; combosEnabled?: boolean } | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodData[]>([]);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [scannerActive, setScannerActive] = useState(false);
@@ -531,6 +536,9 @@ export default function POSPage() {
 
   // Descuento en lote (mismo % a todas las lineas del carrito)
   const [bulkDiscount, setBulkDiscount] = useState('');
+
+  // Quitar IVA en el POS (opt-in CompanyConfig.allowPosExcludeIva, solo cajas no fiscales, roles CASHIER/SUPERVISOR/ADMIN)
+  const [excludeIva, setExcludeIva] = useState(false);
 
   // Client modal state
   const [showCreateClient, setShowCreateClient] = useState(false);
@@ -867,6 +875,7 @@ export default function POSPage() {
             allowNegativeStock: data.allowNegativeStock ?? true,
             requireCustomerAddress: data.requireCustomerAddress ?? false,
             customerLocationInPos: data.customerLocationInPos ?? false,
+            allowPosExcludeIva: !!data.allowPosExcludeIva,
             defaultCustomerId: data.defaultCustomerId || null,
             combosEnabled: !!data.combosEnabled,
           });
@@ -926,6 +935,7 @@ export default function POSPage() {
 
   const clearCart = useCallback(() => {
     setCartState({ items: [], appliedCombos: [], suggestions: [] });
+    setExcludeIva(false);
   }, []);
 
   // Re-evaluar carrito automáticamente si cambia la configuración de combos o el cliente (isGroupCompany)
@@ -1092,7 +1102,19 @@ export default function POSPage() {
     setSelectedCashRegister(cr);
     localStorage.setItem('selectedCashRegisterId', cr.id);
     setShowCashModal(false);
+    if (cr?.serie?.isFiscal && excludeIva) {
+      setExcludeIva(false);
+      setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
+    }
   }
+
+  // Si se carga o selecciona una caja fiscal mientras "Quitar IVA" estaba activo, apagarlo automáticamente.
+  useEffect(() => {
+    if (excludeIva && selectedCashRegister?.serie?.isFiscal) {
+      setExcludeIva(false);
+      setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
+    }
+  }, [excludeIva, selectedCashRegister?.serie?.isFiscal]);
 
   async function openCashSession(cashRegisterId: string) {
     try {
@@ -1128,9 +1150,14 @@ export default function POSPage() {
       .then(data => {
         if (data?.items) {
           setExistingInvoiceId(data.id);
+          const wasExcludeIva = !!data.excludeIva;
+          setExcludeIva(wasExcludeIva);
           const loadedItems: CartItem[] = data.items.map((item: any, idx: number) => {
-            const ivaRate = IVA_RATES[item.ivaType] || 0;
-            const storedPriceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
+            const catalogIvaType = item.productIvaType || item.ivaType || 'GENERAL';
+            const storedIvaRate = IVA_RATES[item.ivaType] || 0;
+            const storedPriceWithIva = wasExcludeIva
+              ? netToInternalPriceWithIva(item.unitPrice, catalogIvaType)
+              : Math.round(item.unitPrice * (1 + storedIvaRate) * 100) / 100;
             const isReward = item.comboRole === 'REWARD';
             const originalPrice =
               item.priceDetal != null
@@ -1151,7 +1178,7 @@ export default function POSPage() {
               unitPrice: priceWithIva,
               originalPrice,
               quantity: item.quantity,
-              ivaType: item.ivaType,
+              ivaType: catalogIvaType,
               stock: 999,
               priceOverridden: isReward ? false : (item.priceOverridden || false),
               discountPct: item.discountPct || 0,
@@ -1634,11 +1661,23 @@ export default function POSPage() {
     }
     if (!isNaN(val) && val > 0) {
       applyCartUpdate(prev =>
-        prev.map(i =>
-          i.lineKey === lineKey && i.comboRole !== 'REWARD'
-            ? { ...i, unitPrice: val, priceOverridden: Math.abs(val - i.originalPrice) > 0.001 }
-            : i,
-        ),
+        prev.map(i => {
+          if (i.lineKey !== lineKey || i.comboRole === 'REWARD') return i;
+          if (isExcludeIvaActive) {
+            const origNet = stripIvaUnitPrice(i.originalPrice, i.ivaType);
+            const isOverridden = Math.abs(val - origNet) > 0.001;
+            return {
+              ...i,
+              unitPrice: isOverridden ? netToInternalPriceWithIva(val, i.ivaType) : i.originalPrice,
+              priceOverridden: isOverridden,
+            };
+          }
+          return {
+            ...i,
+            unitPrice: val,
+            priceOverridden: Math.abs(val - i.originalPrice) > 0.001,
+          };
+        }),
       );
     }
     setEditingPriceItemId(null);
@@ -1665,6 +1704,15 @@ export default function POSPage() {
 
   // Calculate totals — priceDetal includes IVA, extract base for proper breakdown
   const serieIsVatExempt = selectedCashRegister?.serie?.isVatExempt === true;
+  const serieIsFiscal = selectedCashRegister?.serie?.isFiscal === true;
+  const showExcludeIvaToggle =
+    !!companyConfig?.allowPosExcludeIva &&
+    canRoleExcludeIva(userRole) &&
+    !serieIsVatExempt;
+  const isExcludeIvaActive = showExcludeIvaToggle && excludeIva && !serieIsFiscal;
+  const effectiveNoIva = serieIsVatExempt || isExcludeIvaActive;
+  const getDisplayUnitPrice = (item: CartItem) =>
+    isExcludeIvaActive ? stripIvaUnitPrice(item.unitPrice, item.ivaType) : item.unitPrice;
   const ivaByType: Record<string, number> = {};
   const productQtyMap = new Map<string, number>();
   let subtotalUsd = 0;
@@ -1673,14 +1721,19 @@ export default function POSPage() {
   cart.forEach(i => {
     productQtyMap.set(i.productId, roundQty2((productQtyMap.get(i.productId) || 0) + i.quantity));
     const originalRate = IVA_RATES[i.ivaType] || 0;
-    const effectiveRate = serieIsVatExempt ? 0 : originalRate;
+    const effectiveRate = effectiveNoIva ? 0 : originalRate;
     const discountMultiplier = 1 - (i.discountPct || 0) / 100;
-    // Always extract base using original product IVA rate (priceDetal includes IVA)
-    const basePrice = (i.unitPrice / (1 + originalRate)) * discountMultiplier;
+    // Always extract base using original product IVA rate (priceDetal includes IVA).
+    // Con "Quitar IVA" activo se redondea la unidad neta a 2 decimales (ej. $9.40 -> $8.10)
+    // para que precioUnitario × cantidad cuadre exacto con lo mostrado en pantalla y el API.
+    const baseUnitPrice = isExcludeIvaActive
+      ? stripIvaUnitPrice(i.unitPrice, i.ivaType)
+      : i.unitPrice / (1 + originalRate);
+    const basePrice = baseUnitPrice * discountMultiplier;
     const lineSubtotal = basePrice * i.quantity;
     const iva = lineSubtotal * effectiveRate;
     subtotalUsd += lineSubtotal;
-    const effectiveIvaType = serieIsVatExempt ? 'EXEMPT' : i.ivaType;
+    const effectiveIvaType = effectiveNoIva ? 'EXEMPT' : i.ivaType;
     ivaByType[effectiveIvaType] = (ivaByType[effectiveIvaType] || 0) + iva;
     // Bs driven: calculate from rounded Bs subtotal to match fiscal printer
     const lineSubtotalBs = Math.round(lineSubtotal * exchangeRate * 100) / 100;
@@ -1691,6 +1744,70 @@ export default function POSPage() {
   const totalIva = Object.values(ivaByType).reduce((s, v) => s + v, 0);
   const totalUsd = subtotalUsd + totalIva;
   const totalBs = Math.round((subtotalBsAccum + ivaBsAccum) * 100) / 100;
+
+  // Interruptor "Quitar IVA" (opt-in por empresa, solo CASHIER/SUPERVISOR/ADMIN, solo cajas no fiscales)
+  const renderExcludeIvaToggle = (compact = false) => {
+    if (!showExcludeIvaToggle) return null;
+    const disabledByFiscal = serieIsFiscal;
+    return (
+      <div className={compact ? 'px-3 pt-2' : 'px-3 pt-2.5'}>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isExcludeIvaActive}
+          disabled={disabledByFiscal}
+          onClick={() => {
+            if (disabledByFiscal) return;
+            setExcludeIva(prev => !prev);
+            setEditingPriceItemId(null);
+          }}
+          title={
+            disabledByFiscal
+              ? 'Solo disponible en cajas no fiscales (Notas de Entrega)'
+              : isExcludeIvaActive
+                ? 'Haz clic para volver a los precios con IVA'
+                : 'Quita el IVA a todos los artículos del carrito antes de facturar'
+          }
+          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-all ${
+            disabledByFiscal
+              ? 'bg-slate-800/40 border-slate-700/50 text-slate-500 cursor-not-allowed opacity-70'
+              : isExcludeIvaActive
+                ? 'bg-amber-500/15 border-amber-500/50 text-amber-200 shadow-sm shadow-amber-500/10'
+                : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-amber-500/40 hover:bg-slate-800'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-xs font-semibold">
+              {disabledByFiscal && <Lock size={12} className="shrink-0 text-slate-500" />}
+              <span>{isExcludeIvaActive ? 'Sin IVA activo' : 'Quitar IVA'}</span>
+            </div>
+            <p className={`text-[10px] leading-tight mt-0.5 ${disabledByFiscal ? 'text-slate-500' : isExcludeIvaActive ? 'text-amber-300/80' : 'text-slate-500'}`}>
+              {disabledByFiscal
+                ? 'Solo disponible en cajas no fiscales (Notas de Entrega)'
+                : isExcludeIvaActive
+                  ? 'Precios netos sin IVA · Factura exenta ($0,00 IVA)'
+                  : 'Descuenta el IVA a todos los artículos del carrito'}
+            </p>
+          </div>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+              disabledByFiscal
+                ? 'bg-slate-700'
+                : isExcludeIvaActive
+                  ? 'bg-amber-500'
+                  : 'bg-slate-600'
+            }`}
+          >
+            <span
+              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                isExcludeIvaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+              }`}
+            />
+          </span>
+        </button>
+      </div>
+    );
+  };
 
   // IGTF (solo caja fiscal): 3% sobre la divisa que REALMENTE paga la factura, NO el vuelto.
   // Base = min(divisa pagada, total bienes+IVA - lo cubierto por otros metodos), topada al total.
@@ -1864,6 +1981,7 @@ export default function POSPage() {
         cashRegisterId: selectedCashRegister?.id || undefined,
         sellerId: selectedSellerId || undefined,
         intendedPaymentMethodId: intendedMethod?.id || undefined,
+        excludeIva: isExcludeIvaActive,
         items: buildInvoiceItemsPayload(cart),
       };
 
@@ -1921,6 +2039,7 @@ export default function POSPage() {
         body: JSON.stringify({
           customerId: customerId || undefined,
           sellerId: selectedSellerId || undefined,
+          excludeIva: isExcludeIvaActive || undefined,
           items: cart.map(i => ({
             productId: i.productId,
             quantity: i.quantity,
@@ -1961,6 +2080,7 @@ export default function POSPage() {
         customerId: customerId || undefined,
         cashRegisterId: selectedCashRegister?.id || undefined,
         sellerId: selectedSellerId || undefined,
+        excludeIva: isExcludeIvaActive,
         items: buildInvoiceItemsPayload(cart),
       }),
     });
@@ -2001,6 +2121,7 @@ export default function POSPage() {
             customerId,
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
+            excludeIva: isExcludeIvaActive,
             items: buildInvoiceItemsPayload(cart),
           }),
         });
@@ -2199,6 +2320,7 @@ export default function POSPage() {
             customerId: customerId || undefined,
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
+            excludeIva: isExcludeIvaActive,
             items: buildInvoiceItemsPayload(cart),
           }),
         });
@@ -2406,9 +2528,13 @@ export default function POSPage() {
         throw new Error(err.message || 'No se pudo retomar la factura');
       }
       const fullInvoice = await res.json();
+      const wasExcludeIva = !!fullInvoice.excludeIva;
       const loadedItems: CartItem[] = (fullInvoice.items || []).map((item: any, idx: number) => {
-        const ivaRate = IVA_RATES[item.ivaType] || 0;
-        const storedPriceWithIva = Math.round(item.unitPrice * (1 + ivaRate) * 100) / 100;
+        const catalogIvaType = item.productIvaType || item.ivaType || 'GENERAL';
+        const storedIvaRate = IVA_RATES[item.ivaType] || 0;
+        const storedPriceWithIva = wasExcludeIva
+          ? netToInternalPriceWithIva(item.unitPrice, catalogIvaType)
+          : Math.round(item.unitPrice * (1 + storedIvaRate) * 100) / 100;
         const isReward = item.comboRole === 'REWARD';
         const originalPrice =
           item.priceDetal != null
@@ -2429,7 +2555,7 @@ export default function POSPage() {
           unitPrice: priceWithIva,
           originalPrice,
           quantity: item.quantity,
-          ivaType: item.ivaType || 'GENERAL',
+          ivaType: catalogIvaType,
           stock: 999,
           priceOverridden: isReward ? false : (item.priceOverridden || false),
           discountPct: item.discountPct || 0,
@@ -2441,6 +2567,12 @@ export default function POSPage() {
           comboOriginalPriceUsd: item.comboOriginalPriceUsd ?? null,
         };
       });
+      if (wasExcludeIva && selectedCashRegister?.serie?.isFiscal) {
+        setExcludeIva(false);
+        setMessage({ type: 'error', text: 'Esta pre-factura estaba marcada "Sin IVA", pero la caja actual es fiscal. Se restauró con IVA.' });
+      } else {
+        setExcludeIva(wasExcludeIva);
+      }
       const nextIsGroup = !!fullInvoice.customer?.isGroupCompany;
       if (fullInvoice.customer) {
         setCustomerId(fullInvoice.customer.id);
@@ -2930,6 +3062,9 @@ export default function POSPage() {
             )}
           </div>
 
+          {/* Interruptor Quitar IVA (movil) */}
+          {renderExcludeIvaToggle(true)}
+
           {/* Descuento en lote (aplica a todas las lineas) */}
           {cart.length > 1 && (
             <div className="px-3 pt-2 flex items-center gap-2">
@@ -2968,10 +3103,12 @@ export default function POSPage() {
               <p className="text-center text-slate-500 text-sm py-8">Carrito vacio</p>
             ) : cart.map(item => {
               const discountMult = 1 - (item.discountPct || 0) / 100;
-              const lineTotal = item.unitPrice * item.quantity * discountMult;
+              const unitShown = getDisplayUnitPrice(item);
+              const lineTotal = unitShown * item.quantity * discountMult;
               const isReward = item.comboRole === 'REWARD';
               const isTrigger = item.comboRole === 'TRIGGER';
               const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
+              const strippedIva = isExcludeIvaActive && (IVA_RATES[item.ivaType] || 0) > 0;
               return (
                 <div
                   key={item.lineKey}
@@ -2993,13 +3130,20 @@ export default function POSPage() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                        {isReward && origPrice > item.unitPrice + 0.001 && (
+                        {strippedIva && item.unitPrice > unitShown + 0.001 ? (
+                          <span className="line-through text-slate-500">${item.unitPrice.toFixed(2)}</span>
+                        ) : isReward && origPrice > unitShown + 0.001 ? (
                           <span className="line-through text-slate-500">${origPrice.toFixed(2)}</span>
-                        )}
-                        <span className={isReward ? 'text-emerald-400 font-semibold' : ''}>
-                          ${item.unitPrice.toFixed(2)}
+                        ) : null}
+                        <span className={strippedIva ? 'text-amber-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : ''}>
+                          ${unitShown.toFixed(2)}
                         </span>
-                        {exchangeRate > 0 && <> · Bs {fmtBs(item.unitPrice * exchangeRate)}</>} c/u
+                        {strippedIva && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            Sin IVA
+                          </span>
+                        )}
+                        {exchangeRate > 0 && <> · Bs {fmtBs(unitShown * exchangeRate)}</>} c/u
                       </p>
                     </div>
                     <button onClick={() => removeItem(item.lineKey)} className="p-1 text-red-400">
@@ -3041,6 +3185,11 @@ export default function POSPage() {
                 <span className="text-slate-500">IVA {IVA_LABELS[type]}</span><span className="text-slate-400">${(amount as number).toFixed(2)}</span>
               </div>
             ))}
+            {isExcludeIvaActive && (
+              <div className="flex justify-between text-xs text-amber-300">
+                <span>IVA (Sin IVA aplicado)</span><span>$0.00</span>
+              </div>
+            )}
             {totalComboSavingsUsd > 0 && (
               <div className="flex justify-between text-xs text-emerald-400 font-medium mt-0.5">
                 <span className="flex items-center gap-1"><Tag size={11} /> Ahorro por combos</span>
@@ -3122,7 +3271,12 @@ export default function POSPage() {
             onClick={() => setCartStripCollapsed(c => !c)}
             className="w-full flex items-center justify-between px-4 py-2"
           >
-            <span className="text-xs font-semibold text-slate-300">En esta factura ({cart.length})</span>
+            <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+              En esta factura ({cart.length})
+              {isExcludeIvaActive && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">Sin IVA</span>
+              )}
+            </span>
             <span className="flex items-center gap-1.5 text-xs text-slate-400">
               <span className="text-right leading-tight">
                 <span className="block">${totalUsd.toFixed(2)}</span>
@@ -3136,7 +3290,7 @@ export default function POSPage() {
           {!cartStripCollapsed && (
             <div className="max-h-52 overflow-y-auto px-3 pb-2 space-y-1.5">
               {cart.map(item => {
-                const lineTot = item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100);
+                const lineTot = getDisplayUnitPrice(item) * item.quantity * (1 - (item.discountPct || 0) / 100);
                 const isReward = item.comboRole === 'REWARD';
                 const isTrigger = item.comboRole === 'TRIGGER';
                 return (
@@ -3280,7 +3434,14 @@ export default function POSPage() {
           <div className="relative bg-slate-800 w-full h-full md:h-auto md:border md:border-slate-700 md:rounded-2xl md:shadow-2xl md:max-w-2xl md:max-h-[90vh] overflow-y-auto">
             <div className="sticky top-0 bg-slate-800 border-b border-slate-700/50 px-4 md:px-6 py-4 flex items-center justify-between md:rounded-t-2xl z-10">
               <div>
-                <h2 className="text-lg font-bold text-white">Cobrar Factura</h2>
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  Cobrar Factura
+                  {isExcludeIvaActive && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      Sin IVA
+                    </span>
+                  )}
+                </h2>
                 <div className="flex gap-4 mt-1">
                   <span className="text-sm text-green-400 font-medium">${grandTotalUsd.toFixed(2)} USD</span>
                   <span className="text-sm text-slate-400">Bs {grandTotalBs.toFixed(2)}</span>
@@ -3660,6 +3821,11 @@ export default function POSPage() {
                   <h2 className="text-lg font-bold text-white flex items-center gap-2">
                     <CreditCard size={20} className="text-blue-400" />
                     Factura a Credito
+                    {isExcludeIvaActive && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        Sin IVA
+                      </span>
+                    )}
                   </h2>
                   <div className="flex gap-4 mt-1">
                     <span className="text-sm text-green-400 font-medium">${grandTotalUsd.toFixed(2)} USD</span>
@@ -4767,6 +4933,9 @@ export default function POSPage() {
             </div>
           </div>
 
+          {/* Interruptor Quitar IVA (escritorio) */}
+          {renderExcludeIvaToggle(false)}
+
           {/* Descuento en lote (a todas las lineas; editable por linea despues) */}
           {cart.length > 1 && (
             <div className="px-3 pt-2 flex items-center gap-2 flex-wrap">
@@ -4807,6 +4976,9 @@ export default function POSPage() {
               const isReward = item.comboRole === 'REWARD';
               const isTrigger = item.comboRole === 'TRIGGER';
               const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
+              const unitShown = getDisplayUnitPrice(item);
+              const strippedIva = isExcludeIvaActive && (IVA_RATES[item.ivaType] || 0) > 0;
+              const lineTotalShown = unitShown * item.quantity * (1 - (item.discountPct || 0) / 100);
               const totalProdQty = productQtyMap.get(item.productId) ?? item.quantity;
               return (
               <div
@@ -4859,11 +5031,13 @@ export default function POSPage() {
                       />
                     ) : (
                       <span className="inline-flex items-center gap-1.5">
-                        {isReward && origPrice > item.unitPrice + 0.001 && (
+                        {strippedIva && item.unitPrice > unitShown + 0.001 ? (
+                          <span className="text-[11px] text-slate-500 line-through">${item.unitPrice.toFixed(2)}</span>
+                        ) : isReward && origPrice > unitShown + 0.001 ? (
                           <span className="text-[11px] text-slate-500 line-through">${origPrice.toFixed(2)}</span>
-                        )}
-                        <span className={`text-xs ${isReward ? 'text-emerald-400 font-semibold' : 'text-green-400'}`}>
-                          ${item.unitPrice.toFixed(2)}
+                        ) : null}
+                        <span className={`text-xs ${strippedIva ? 'text-amber-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : 'text-green-400'}`}>
+                          ${unitShown.toFixed(2)}
                         </span>
                       </span>
                     )}
@@ -4879,9 +5053,9 @@ export default function POSPage() {
                         </button>
                       ) : (
                         <button
-                          onClick={() => { setEditingPriceItemId(item.lineKey); setEditingPriceValue(item.unitPrice.toString()); }}
+                          onClick={() => { setEditingPriceItemId(item.lineKey); setEditingPriceValue(unitShown.toFixed(2)); }}
                           className="text-slate-600 hover:text-slate-400"
-                          title="Modificar precio"
+                          title={isExcludeIvaActive ? 'Modificar precio sin IVA' : 'Modificar precio'}
                         >
                           <MoreHorizontal size={14} />
                         </button>
@@ -4890,7 +5064,11 @@ export default function POSPage() {
                     {item.priceOverridden && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/20">Precio modificado</span>
                     )}
-                    <span className="text-xs text-slate-600">{IVA_LABELS[item.ivaType]}</span>
+                    {strippedIva ? (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">Sin IVA</span>
+                    ) : (
+                      <span className="text-xs text-slate-600">{IVA_LABELS[item.ivaType]}</span>
+                    )}
                     <div
                       className="flex items-center gap-0.5 ml-1"
                       title={isReward ? 'Precio promocional de combo — no admite descuento adicional' : undefined}
@@ -4936,8 +5114,8 @@ export default function POSPage() {
                   </button>
                 </div>
                 <span className="w-20 text-right leading-tight">
-                  <span className="block text-sm text-white font-medium">${(item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100)).toFixed(2)}</span>
-                  {exchangeRate > 0 && <span className="block text-[10px] text-slate-500">Bs {fmtBs(item.unitPrice * item.quantity * (1 - (item.discountPct || 0) / 100) * exchangeRate)}</span>}
+                  <span className="block text-sm text-white font-medium">${lineTotalShown.toFixed(2)}</span>
+                  {exchangeRate > 0 && <span className="block text-[10px] text-slate-500">Bs {fmtBs(lineTotalShown * exchangeRate)}</span>}
                 </span>
                 <button onClick={() => removeItem(item.lineKey)} className="p-1 rounded hover:bg-red-500/20 text-slate-500 hover:text-red-400">
                   <Trash2 size={14} />
@@ -4985,6 +5163,12 @@ export default function POSPage() {
                 <span className="text-slate-400">${amount.toFixed(2)}</span>
               </div>
             ))}
+            {isExcludeIvaActive && (
+              <div className="flex justify-between text-xs text-amber-300">
+                <span>IVA (Sin IVA aplicado)</span>
+                <span>$0.00</span>
+              </div>
+            )}
             {totalComboSavingsUsd > 0 && (
               <div className="flex justify-between text-xs text-emerald-400 font-medium">
                 <span className="flex items-center gap-1"><Tag size={11} /> Ahorro por combos</span>

@@ -1,4 +1,4 @@
-import { IsString, IsOptional, IsArray, ValidateNested, IsNumber, Min } from 'class-validator';
+import { IsString, IsOptional, IsArray, ValidateNested, IsNumber, IsBoolean, Min } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -38,6 +38,11 @@ export class CreateQuotationDto {
   @IsOptional()
   @IsString()
   sellerId?: string;
+
+  @ApiProperty({ required: false, description: 'Quitar IVA a los articulos (opt-in por empresa)' })
+  @IsOptional()
+  @IsBoolean()
+  excludeIva?: boolean;
 
   @ApiProperty({ type: [QuotationItemDto] })
   @IsArray()

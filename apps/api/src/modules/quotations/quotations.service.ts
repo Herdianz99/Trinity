@@ -2,9 +2,10 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { resolveBregaPct, effectiveCost } from '../../common/pricing';
+import { resolveBregaPct, effectiveCost, stripIvaUnitPrice } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { CreateQuotationDto } from './dto/create-quotation.dto';
 import { UserRole } from '@prisma/client';
@@ -100,6 +101,20 @@ export class QuotationsService {
     });
     const productMap = new Map(products.map((p) => [p.id, p]));
 
+    const excludeIva = !!dto.excludeIva;
+    if (excludeIva) {
+      if (!config?.allowPosExcludeIva) {
+        throw new BadRequestException(
+          'La opción "Quitar IVA" no está habilitada para esta empresa.',
+        );
+      }
+      if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+        throw new ForbiddenException(
+          'Solo cajeros, supervisores o administradores pueden quitar el IVA.',
+        );
+      }
+    }
+
     let subtotalUsd = 0;
     const ivaBreakdown: Record<string, number> = {};
     const itemsData: any[] = [];
@@ -110,15 +125,19 @@ export class QuotationsService {
 
       // priceDetal includes IVA — extract base price
       const priceWithIva = item.unitPrice ?? product.priceDetal;
-      const ivaRate = IVA_RATES[product.ivaType] || 0;
-      const baseUnitPrice = priceWithIva / (1 + ivaRate);
+      const originalIvaRate = IVA_RATES[product.ivaType] || 0;
+      const effectiveIvaType = excludeIva ? 'EXEMPT' : product.ivaType;
+      const ivaRate = IVA_RATES[effectiveIvaType] || 0;
+      const baseUnitPrice = excludeIva
+        ? stripIvaUnitPrice(priceWithIva, product.ivaType)
+        : priceWithIva / (1 + originalIvaRate);
       const discountMult = 1 - ((item.discountPct || 0) / 100);
       const lineSubtotal = baseUnitPrice * item.quantity * discountMult;
       const ivaAmount = lineSubtotal * ivaRate;
       const lineTotalUsd = lineSubtotal + ivaAmount;
 
       subtotalUsd += lineSubtotal;
-      ivaBreakdown[product.ivaType] = (ivaBreakdown[product.ivaType] || 0) + ivaAmount;
+      ivaBreakdown[effectiveIvaType] = (ivaBreakdown[effectiveIvaType] || 0) + ivaAmount;
 
       itemsData.push({
         productId: product.id,
@@ -127,7 +146,7 @@ export class QuotationsService {
         quantity: item.quantity,
         unitPriceUsd: baseUnitPrice,
         unitPriceBs: Math.round(baseUnitPrice * exchangeRate * 100) / 100,
-        ivaType: product.ivaType,
+        ivaType: effectiveIvaType,
         ivaAmount,
         ivaAmountBs: Math.round(ivaAmount * exchangeRate * 100) / 100,
         totalUsd: lineTotalUsd,
