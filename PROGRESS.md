@@ -44,7 +44,8 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
-## 🏷️ Opción "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales) (2026-12-15, Sesión 207) — ⏳ LOCAL (pendiente deploy en mayor)
+## 🏷️ Opción "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales) + Ref. proveedor en carrito (2026-12-15, Sesión 207) — ✅ DESPLEGADO SOLO EN MAYOR (`dc69b053`)
+- **Deploy 2026-12-15 únicamente en `mayor` (`trebolmayor`, `134.209.164.59:/opt/Trinity-mayor`, `:4001`/`:3001`, commit `dc69b053`):** migración `20261215120000_pos_exclude_iva` aplicada sin errores, schema auditado OK, `trinity-api-mayor` y `trinity-web-mayor` reconstruidos y online (`/health` `database: ok`, `/login` HTTP `200`). Resto de empresas (incluida `grande`) sin tocar.
 - **Spec y plan:** `docs/superpowers/specs/2026-12-15-pos-quitar-iva-design.md` y `docs/superpowers/plans/2026-12-15-pos-quitar-iva.md`.
 - **BD (migración idempotente `20261215120000_pos_exclude_iva`, espejada en `deploy/fix-schema.sql`):**
   - `CompanyConfig.allowPosExcludeIva BOOLEAN NOT NULL DEFAULT false` (100% opt-in por empresa; apagado por defecto para no alterar otras empresas).
