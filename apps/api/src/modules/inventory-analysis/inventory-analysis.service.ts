@@ -1,8 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { caracasDayStart, caracasDayEnd, caracasDateKey } from '../../common/timezone';
+import { caracasDayStart, caracasDayEnd, caracasDateKey, caracasToday } from '../../common/timezone';
 import { resolveBregaPct, effectiveCost, round2 } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
+import {
+  aggregateRecentArrivals,
+  type ArrivalProductInput,
+  type ArrivalType,
+  type RecentArrivalsFilter,
+} from './recent-arrivals.rules';
 
 // Umbrales de clasificación de alertas de inventario (fijos en código).
 // Para cambiarlos: ajustar aquí y actualizar el texto en apps/web/src/lib/metrics-help.ts
@@ -779,5 +785,134 @@ export class InventoryAnalysisService {
     });
 
     return { items, periodDays };
+  }
+
+  // ── Mercancia recien llegada (para vendedores, almacen, compras y gerencia) ──
+  // Todos los articulos activos no-servicio con al menos una entrada PURCHASE en [from, to]
+  // (rango Caracas). Clasifica en NEW / RESTOCKED_OUT / RESTOCK y nunca expone costos.
+  async getRecentArrivals(params: {
+    from?: string;
+    to?: string;
+    type?: string;
+    exhibited?: string;
+    categoryId?: string;
+    search?: string;
+  }) {
+    const today = caracasToday();
+    const toYmd = (params.to || today).slice(0, 10);
+    // Default: ultimos 7 dias (6 dias atras + hoy) en hora Caracas
+    let fromYmd = params.from?.slice(0, 10);
+    if (!fromYmd) {
+      const d = new Date(`${toYmd}T12:00:00Z`);
+      d.setUTCDate(d.getUTCDate() - 6);
+      fromYmd = d.toISOString().slice(0, 10);
+    }
+
+    const periodStart = caracasDayStart(fromYmd);
+    const periodEnd = caracasDayEnd(toYmd);
+
+    const movements = await this.prisma.stockMovement.findMany({
+      where: {
+        type: 'PURCHASE',
+        createdAt: { gte: periodStart, lte: periodEnd },
+        product: { isActive: true, isService: false },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        productId: true,
+        quantity: true,
+        stockAfter: true,
+        createdAt: true,
+      },
+    });
+
+    const productIds = [...new Set(movements.map((m) => m.productId))];
+
+    const validTypes = new Set(['ALL', 'NEW', 'RESTOCKED_OUT', 'RESTOCK']);
+    const normType = (validTypes.has(params.type || '') ? params.type : 'ALL') as 'ALL' | ArrivalType;
+    const normExh =
+      params.exhibited === 'true' || params.exhibited === 'false' ? params.exhibited : 'all';
+
+    const filter: RecentArrivalsFilter = {
+      type: normType,
+      exhibited: normExh,
+      categoryId: params.categoryId?.trim() || undefined,
+      search: params.search?.trim() || undefined,
+    };
+
+    if (productIds.length === 0) {
+      const empty = { total: 0, nuevos: 0, volvieron: 0, reposiciones: 0, exhibidos: 0, sinExhibir: 0 };
+      return {
+        from: fromYmd,
+        to: toYmd,
+        filter,
+        summary: empty,
+        filteredSummary: empty,
+        categories: [],
+        items: [],
+      };
+    }
+
+    const [productsRaw, priorRows] = await Promise.all([
+      this.prisma.product.findMany({
+        where: { id: { in: productIds }, isActive: true, isService: false },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          createdAt: true,
+          priceDetal: true,
+          isExhibited: true,
+          exhibitedQuantity: true,
+          categoryId: true,
+          category: { select: { name: true } },
+          brand: { select: { name: true } },
+          stock: { select: { quantity: true } },
+        },
+      }),
+      this.prisma.stockMovement.findMany({
+        where: {
+          productId: { in: productIds },
+          type: 'PURCHASE',
+          createdAt: { lt: periodStart },
+        },
+        distinct: ['productId'],
+        select: { productId: true },
+      }),
+    ]);
+
+    const productsMap = new Map<string, ArrivalProductInput>();
+    for (const p of productsRaw) {
+      productsMap.set(p.id, {
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        createdAt: p.createdAt,
+        priceDetal: p.priceDetal,
+        isExhibited: p.isExhibited,
+        exhibitedQuantity: p.exhibitedQuantity,
+        categoryId: p.categoryId,
+        categoryName: p.category?.name || 'SIN CATEGORIA',
+        brandName: p.brand?.name || null,
+        currentStock: p.stock.reduce((s, x) => s + x.quantity, 0),
+      });
+    }
+
+    const priorSet = new Set(priorRows.map((r) => r.productId));
+
+    const aggregated = aggregateRecentArrivals({
+      movements,
+      products: productsMap,
+      priorPurchaseProductIds: priorSet,
+      periodStart,
+      filter,
+    });
+
+    return {
+      from: fromYmd,
+      to: toYmd,
+      filter,
+      ...aggregated,
+    };
   }
 }

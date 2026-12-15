@@ -6,6 +6,7 @@ import { InventoryAnalysisService } from './inventory-analysis.service';
 import { InventoryAlertsPdfService } from './inventory-alerts-pdf.service';
 import { InventoryAnalysisExportExcelService } from './inventory-analysis-export-excel.service';
 import { InventoryAnalysisExportPdfService } from './inventory-analysis-export-pdf.service';
+import { RecentArrivalsPdfService } from './recent-arrivals-pdf.service';
 
 @ApiTags('Inventory Analysis')
 @ApiBearerAuth()
@@ -17,6 +18,7 @@ export class InventoryAnalysisController {
     private readonly alertsPdf: InventoryAlertsPdfService,
     private readonly exportExcel: InventoryAnalysisExportExcelService,
     private readonly exportPdf: InventoryAnalysisExportPdfService,
+    private readonly recentArrivalsPdf: RecentArrivalsPdfService,
   ) {}
 
   // Junta las 5 secciones del analisis (mismas fuentes que la pantalla).
@@ -133,6 +135,60 @@ export class InventoryAnalysisController {
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="alertas-${report}.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Get('recent-arrivals')
+  @ApiQuery({ name: 'from', required: false, description: 'YYYY-MM-DD (default: 7 dias atras)' })
+  @ApiQuery({ name: 'to', required: false, description: 'YYYY-MM-DD (default: hoy Caracas)' })
+  @ApiQuery({ name: 'type', required: false, description: 'ALL | NEW | RESTOCKED_OUT | RESTOCK' })
+  @ApiQuery({ name: 'exhibited', required: false, description: 'all | true | false' })
+  @ApiQuery({ name: 'categoryId', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  getRecentArrivals(
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('type') type?: string,
+    @Query('exhibited') exhibited?: string,
+    @Query('categoryId') categoryId?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.service.getRecentArrivals({ from, to, type, exhibited, categoryId, search });
+  }
+
+  @Get('recent-arrivals/pdf')
+  @ApiQuery({ name: 'from', required: false })
+  @ApiQuery({ name: 'to', required: false })
+  @ApiQuery({ name: 'type', required: false })
+  @ApiQuery({ name: 'exhibited', required: false })
+  @ApiQuery({ name: 'categoryId', required: false })
+  @ApiQuery({ name: 'search', required: false })
+  async getRecentArrivalsPdf(
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Query('type') type: string | undefined,
+    @Query('exhibited') exhibited: string | undefined,
+    @Query('categoryId') categoryId: string | undefined,
+    @Query('search') search: string | undefined,
+    @Res() res: Response,
+  ) {
+    const data = await this.service.getRecentArrivals({ from, to, type, exhibited, categoryId, search });
+    const categoryName = categoryId
+      ? data.categories.find((c) => c.id === categoryId)?.name
+      : undefined;
+    const buffer = await this.recentArrivalsPdf.generate({
+      from: data.from,
+      to: data.to,
+      filter: data.filter,
+      summary: data.filteredSummary,
+      items: data.items,
+      categoryName,
+    });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="recien-llegados-${data.from}_${data.to}.pdf"`,
       'Content-Length': buffer.length,
     });
     res.end(buffer);

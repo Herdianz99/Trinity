@@ -79,9 +79,9 @@ interface MenuItem {
   href: string;
   icon: React.ReactNode;
   // Permiso propio del item: si se define, el item se muestra a quien tenga el
-  // permiso de la seccion O este permiso. Sirve para dar acceso fino (ej. solo
+  // permiso de la seccion O alguno de estos permisos. Sirve para dar acceso fino (ej. solo
   // "Consultar articulos" + "Etiquetas" sin todo el modulo inventory).
-  permission?: string;
+  permission?: string | string[];
   // Solo visible si la integracion con la empresa socia esta activa.
   integrationOnly?: boolean;
   // Solo visible si la empresa activó el flag useScanDispatch (opt-in por empresa).
@@ -207,6 +207,12 @@ const menuSections: MenuSection[] = [
       { label: 'Sesion de fotos', href: '/catalog/photo-session', icon: <Camera size={18} />, permission: 'inventory-consult' },
       { label: 'Sesion de codigos de barras', href: '/catalog/barcode-session', icon: <Barcode size={18} />, permission: 'inventory-consult' },
       { label: 'Alertas de inventario', href: '/inventory/alerts', icon: <AlertTriangle size={18} /> },
+      {
+        label: 'Recién llegados',
+        href: '/inventory/arrivals',
+        icon: <PackagePlus size={18} />,
+        permission: ['sales', 'inventory-consult', 'purchases', 'exhibition', 'almacen'],
+      },
       { label: 'Bitácora de precios', href: '/inventory/price-log', icon: <History size={18} />, permission: 'bitacora-precios', strictPermission: true },
     ],
   },
@@ -569,12 +575,19 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
 
   // Items visibles de una seccion: si el usuario tiene el permiso de la seccion,
   // ve todos; si no, solo los items que tengan su propio permiso y el usuario lo tenga.
+  const hasItemPerm = (perm?: string | string[]) => {
+    if (!perm) return false;
+    return Array.isArray(perm)
+      ? perm.some((p) => hasPermission(permissions, p))
+      : hasPermission(permissions, perm);
+  };
+
   const visibleItemsFor = (section: MenuSection): MenuItem[] => {
     const gate = (items: MenuItem[]) =>
       items.filter((it) =>
         (!it.integrationOnly || integrationOn) && (!it.scanDispatchOnly || scanDispatchOn) && (!it.almacenOpsOnly || almacenOpsOn) &&
         (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) &&
-        (!it.strictPermission || (!!it.permission && hasPermission(permissions, it.permission))) &&
+        (!it.strictPermission || hasItemPerm(it.permission)) &&
         (!it.adminOnly || user?.role === 'ADMIN'));
     if (section.key === 'settings' || section.key === 'reports') return gate(section.items);
     // "Mi Perfil" se muestra a cualquier usuario con empleado vinculado (cajero, vendedor,
@@ -583,7 +596,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
       return (hasPermission(permissions, 'mi-perfil') || !!user?.employeeId) ? gate(section.items) : [];
     }
     if (hasPermission(permissions, section.permission)) return gate(section.items);
-    return gate(section.items.filter((it) => it.permission && hasPermission(permissions, it.permission)));
+    return gate(section.items.filter((it) => hasItemPerm(it.permission)));
   };
 
   const filteredSections = menuSections.filter((section) => {

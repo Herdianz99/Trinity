@@ -33,6 +33,7 @@ const ROUTE_PERMISSION_MAP: [string, string[]][] = [
   ['/inventory/price-log', ['bitacora-precios']],
   ['/inventory/summary', ['inventory', 'almacen']],
   ['/inventory/alerts', ['inventory', 'almacen']],
+  ['/inventory/arrivals', ['sales', 'inventory', 'inventory-consult', 'purchases', 'exhibition', 'almacen']],
   ['/inventory/damage-reports', ['inventory', 'almacen']],
   ['/inventory/goods-receipts', ['inventory', 'almacen']],
   ['/inventory', ['inventory']],
