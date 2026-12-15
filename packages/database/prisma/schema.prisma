@@ -283,6 +283,8 @@ model CompanyConfig {
   allowedIps                     String   @default("")
   defaultGananciaPct             Float    @default(0)
   defaultGananciaMayorPct        Float    @default(0)
+  // Umbral de alerta de utilidad minima detal (% sobre costo efectivo). 0 = desactivada (opt-in).
+  minGananciaAlertPct            Float    @default(0)
   defaultWarehouseId             String?
   invoicePrefix                  String   @default("FAC")
   creditAuthPassword             String?

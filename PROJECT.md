@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 206 (2026-12-14) — Alerta de utilidad mínima + Pre-selección de vendedor en Recibos + Catálogo Sin IVA + Fixes
+- **Alerta de utilidad mínima configurable (opt-in, spec `docs/superpowers/specs/2026-12-14-alerta-utilidad-minima-design.md`):** columna `CompanyConfig.minGananciaAlertPct` (migración `20261214200000_min_ganancia_alert` + `deploy/fix-schema.sql`, default `0` = apagada). Helper único `effectiveGananciaDetalPct()`/`isBelowMinGanancia()` en `common/pricing.ts` (`pricing.check.ts` 7/7 OK) para productos activos no-servicio con `costUsd > 0` (incluyendo cálculo implícito para `manualPrice: true`). Tarjeta clickeable **"Utilidad < X%"** en `/dashboard` (`inventory.lowMargin` + `metrics-help.ts`) enlazada a `/catalog/price-adjustment?lowMargin=1`; filtros `lowMarginOnly` + `inStockOnly` propagados a vista previa, ajuste masivo (pasa `manualPrice` a fórmula) y reportes **Excel/PDF** de utilidad.
+- **Pre-selección de vendedor en Recibos de Cobro (`receipts/new`):** al elegir cliente o entrar desde CxC, pre-selecciona `Customer.sellerId` y limpia si el nuevo cliente no tiene vendedor asignado.
+- **Catálogo con fotos Con IVA / Sin IVA:** parámetro `excludeIva=true` y selector en el modal de `/catalog/products` (`priceDetal / IVA_MULTIPLIERS[ivaType]`).
+- **Fixes:** edición de clientes sin permiso `MANAGE_CUSTOMER_CREDIT` (`""` vs `null` en `creditAuthorizedBy`) y vencimiento de CxP desde compras usando `receivedDate` (date-only UTC).
+
 #### Sesión 205 (2026-12-13) — Módulo de Combos y Promociones Emparejadas (`/sales/combos` + POS + NCV)
 - **Spec y plan:** `docs/superpowers/specs/2026-12-13-modulo-combos-design.md` y `docs/superpowers/plans/2026-12-13-modulo-combos.md`.
 - **BD (migración idempotente `20261213120000_combos_module` + `deploy/fix-schema.sql`):** enums `ComboBenefitType` (`FIXED_PRICE`, `DISCOUNT_PCT`), `ComboItemRole` (`TRIGGER`, `REWARD`) y `DynamicKeyPerm.OVERRIDE_COMBO_RETURN`; modelo `Combo` (detonante/beneficio por productos específicos o categoría/marca, cantidades configurables `triggerMinQty → rewardQty`, vigencia date-only Caracas, prioridad, topes por factura y globales `maxTotalUses`/`usedCount`, `cashOnly`, `excludeGroupCompanies`); `CompanyConfig.combosEnabled` (opt-in por empresa, default `false`); trazabilidad en `InvoiceItem` (`comboId`, `comboName`, `comboRole`, `comboApplications`, `comboOriginalPriceUsd`, `comboOriginalPriceBs`); `CreditDebitNoteItem.invoiceItemId` para devoluciones exactas en líneas divididas.

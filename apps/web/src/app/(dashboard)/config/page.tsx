@@ -95,6 +95,7 @@ interface CompanyConfig {
   bregaGlobalPct: number;
   defaultGananciaPct: number;
   defaultGananciaMayorPct: number;
+  minGananciaAlertPct: number;
   defaultWarehouseId: string;
   invoicePrefix: string;
   quotationValidityDays: number;
@@ -142,6 +143,7 @@ export default function ConfigPage() {
     bregaGlobalPct: 0,
     defaultGananciaPct: 0,
     defaultGananciaMayorPct: 0,
+    minGananciaAlertPct: 0,
     defaultWarehouseId: '',
     invoicePrefix: 'FAC',
     quotationValidityDays: 30,
@@ -314,6 +316,7 @@ export default function ConfigPage() {
           bregaGlobalPct: data.bregaGlobalPct || 0,
           defaultGananciaPct: data.defaultGananciaPct || 0,
           defaultGananciaMayorPct: data.defaultGananciaMayorPct || 0,
+          minGananciaAlertPct: data.minGananciaAlertPct || 0,
           defaultWarehouseId: data.defaultWarehouseId || '',
           invoicePrefix: data.invoicePrefix || 'FAC',
           quotationValidityDays: data.quotationValidityDays || 30,
@@ -414,6 +417,7 @@ export default function ConfigPage() {
           bregaGlobalPct: Number(config.bregaGlobalPct),
           defaultGananciaPct: Number(config.defaultGananciaPct),
           defaultGananciaMayorPct: Number(config.defaultGananciaMayorPct),
+          minGananciaAlertPct: Math.max(0, Number(config.minGananciaAlertPct) || 0),
           invoicePrefix: config.invoicePrefix,
           quotationValidityDays: Number(config.quotationValidityDays),
           overdueWarningDays: Number(config.overdueWarningDays),
@@ -1372,13 +1376,13 @@ export default function ConfigPage() {
             </div>
           </div>
 
-          {/* Default profit margins */}
+          {/* Default profit margins & low-margin alert */}
           <div className="card p-6">
-            <h2 className="text-lg font-semibold text-white mb-2">Precios por defecto</h2>
+            <h2 className="text-lg font-semibold text-white mb-2">Precios y utilidad</h2>
             <p className="text-sm text-slate-400 mb-4">
-              Se aplicara automaticamente a los productos nuevos que no tengan ganancia configurada.
+              Ganancias por defecto para productos nuevos y umbral de alerta de utilidad minima.
             </p>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-sm font-medium text-slate-300 mb-1.5">
                   Ganancia detal por defecto (%)
@@ -1406,6 +1410,23 @@ export default function ConfigPage() {
                   className="input-field"
                   placeholder="0"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  Alerta de utilidad minima (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={config.minGananciaAlertPct}
+                  onChange={(e) => handleChange('minGananciaAlertPct', e.target.value)}
+                  className="input-field"
+                  placeholder="0 (desactivada)"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  0 = desactivada. Muestra alerta en el Dashboard y filtro en Ajuste de precios para articulos con ganancia detal inferior a este %.
+                </p>
               </div>
             </div>
           </div>

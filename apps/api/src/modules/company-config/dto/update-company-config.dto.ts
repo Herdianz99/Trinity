@@ -48,6 +48,13 @@ export class UpdateCompanyConfigDto {
   @IsNumber()
   defaultGananciaMayorPct?: number;
 
+  // Umbral de alerta de utilidad minima detal (%). 0 = desactivada (opt-in por empresa).
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  minGananciaAlertPct?: number;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()

@@ -13,7 +13,13 @@ import { StoreExportService } from '../store-export/store-export.service';
 import { IntegrationService } from '../integration/integration.service';
 import { DynamicKeysService } from '../dynamic-keys/dynamic-keys.service';
 import { SetSaleBlockDto } from './dto/set-sale-block.dto';
-import { resolveBregaPct, computeSellingPrices, round2 } from '../../common/pricing';
+import {
+  resolveBregaPct,
+  computeSellingPrices,
+  effectiveGananciaDetalPct,
+  isBelowMinGanancia,
+  round2,
+} from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { priceAudit, newPriceAuditBatch } from '../../common/price-audit';
 
@@ -895,42 +901,111 @@ export class ProductsService {
     if (query.bregaApplies === 'true') where.bregaApplies = true;
     else if (query.bregaApplies === 'false') where.bregaApplies = false;
 
+    if (query.lowMarginOnly === 'true') {
+      where.isService = false;
+      const existingCost = (where.costUsd as Prisma.FloatFilter) || {};
+      where.costUsd = { ...existingCost, gt: Math.max(0, Number(existingCost.gt ?? 0)) };
+    }
+
     return where;
   }
 
   async findForPriceAdjustment(query: PriceAdjustmentQueryDto) {
     const where = this.buildPriceAdjustmentWhere(query);
+    const lowMarginOnly = query.lowMarginOnly === 'true';
+    const inStockOnly = query.inStockOnly === 'true';
 
-    const products = await this.prisma.product.findMany({
-      where,
-      take: 5000,
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        code: true,
-        name: true,
-        costUsd: true,
-        gananciaPct: true,
-        gananciaMayorPct: true,
-        priceDetal: true,
-        priceMayor: true,
-        ivaType: true,
-        bregaApplies: true,
-        category: { select: { id: true, name: true } },
-        brand: { select: { id: true, name: true } },
-        supplier: { select: { id: true, name: true } },
-      },
+    const [config, catBregaMap, products] = await Promise.all([
+      this.prisma.companyConfig.findUnique({
+        where: { id: 'singleton' },
+        select: { bregaGlobalPct: true, minGananciaAlertPct: true },
+      }),
+      buildCategoryBregaMap(this.prisma),
+      this.prisma.product.findMany({
+        where,
+        ...(lowMarginOnly || inStockOnly ? {} : { take: 5000 }),
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          costUsd: true,
+          gananciaPct: true,
+          gananciaMayorPct: true,
+          priceDetal: true,
+          priceMayor: true,
+          ivaType: true,
+          bregaApplies: true,
+          manualPrice: true,
+          categoryId: true,
+          category: { select: { id: true, name: true } },
+          brand: { select: { id: true, name: true } },
+          supplier: { select: { id: true, name: true } },
+          stock: { select: { quantity: true } },
+        },
+      }),
+    ]);
+
+    const bregaGlobalPct = config?.bregaGlobalPct || 0;
+    const minGananciaAlertPct = config?.minGananciaAlertPct || 0;
+
+    let rows = products.map((p) => {
+      const bregaPct = resolveBregaPct({
+        bregaApplies: p.bregaApplies,
+        categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
+        bregaGlobalPct,
+      });
+      const stock = Math.round(p.stock.reduce((s, x) => s + x.quantity, 0) * 1000) / 1000;
+      const effPctRaw = effectiveGananciaDetalPct({
+        costUsd: p.costUsd,
+        priceDetal: p.priceDetal,
+        gananciaPct: p.gananciaPct,
+        manualPrice: p.manualPrice,
+        ivaMultiplier: IVA_MULTIPLIERS[p.ivaType],
+        bregaPct,
+      });
+      const belowMinMargin = isBelowMinGanancia(effPctRaw, minGananciaAlertPct);
+      return {
+        id: p.id,
+        code: p.code,
+        name: p.name,
+        costUsd: p.costUsd,
+        gananciaPct: p.gananciaPct,
+        gananciaMayorPct: p.gananciaMayorPct,
+        priceDetal: p.priceDetal,
+        priceMayor: p.priceMayor,
+        ivaType: p.ivaType,
+        bregaApplies: p.bregaApplies,
+        bregaPct,
+        manualPrice: p.manualPrice,
+        stock,
+        effectiveGananciaPct: effPctRaw !== null ? round2(effPctRaw) : round2(p.gananciaPct),
+        belowMinMargin,
+        category: p.category,
+        brand: p.brand,
+        supplier: p.supplier,
+        _effRaw: effPctRaw,
+      };
     });
 
-    return products;
+    if (lowMarginOnly) {
+      rows = rows.filter((r) => r.belowMinMargin);
+      rows.sort((a, b) => (a._effRaw ?? 0) - (b._effRaw ?? 0) || b.stock - a.stock || a.name.localeCompare(b.name));
+    }
+    if (inStockOnly) {
+      rows = rows.filter((r) => r.stock > 0);
+    }
+
+    return rows.slice(0, 5000).map(({ _effRaw, ...rest }) => rest);
   }
 
   // Lista para el REPORTE de utilidad (pantalla /catalog/price-adjustment). Respeta los
   // mismos filtros que la vista previa (categoria, subcategoria, marca, proveedor, brecha,
-  // costo min/max) via buildPriceAdjustmentWhere, e incluye existencia + columnas derivadas
-  // (costo+brecha, precio s/IVA) usando la MISMA formula del sistema.
+  // costo min/max, bajo utilidad minima y solo con stock) via buildPriceAdjustmentWhere.
   async utilidadReportList(query: PriceAdjustmentQueryDto) {
     const where = this.buildPriceAdjustmentWhere(query);
+    const lowMarginOnly = query.lowMarginOnly === 'true';
+    const inStockOnly = query.inStockOnly === 'true';
     const [config, products] = await Promise.all([
       this.prisma.companyConfig.findUnique({ where: { id: 'singleton' } }),
       this.prisma.product.findMany({
@@ -946,6 +1021,7 @@ export class ProductsService {
           priceMayor: true,
           ivaType: true,
           bregaApplies: true,
+          manualPrice: true,
           categoryId: true,
           category: { select: { name: true } },
           brand: { select: { name: true } },
@@ -956,31 +1032,50 @@ export class ProductsService {
     ]);
 
     const bregaGlobalPct = config?.bregaGlobalPct || 0;
+    const minGananciaAlertPct = config?.minGananciaAlertPct || 0;
     const catBregaMap = await buildCategoryBregaMap(this.prisma);
-    const items = products.map((p) => {
-      const bregaPct = resolveBregaPct({
-        bregaApplies: p.bregaApplies,
-        categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
-        bregaGlobalPct,
-      });
-      const costoBrecha = Math.round(p.costUsd * (1 + bregaPct / 100) * 100) / 100;
-      const ivaMult = IVA_MULTIPLIERS[p.ivaType];
-      const precioSinIva = Math.round((p.priceDetal / ivaMult) * 100) / 100;
-      return {
-        code: p.code,
-        name: p.name,
-        brand: p.brand?.name || '',
-        supplier: p.supplier?.name || '',
-        category: p.category?.name || '',
-        brega: p.bregaApplies,
-        stock: Math.round(p.stock.reduce((s, x) => s + x.quantity, 0) * 1000) / 1000,
-        cost: Math.round(p.costUsd * 100) / 100,
-        costoBrecha,
-        precioSinIva,
-        gananciaPct: Math.round(p.gananciaPct * 100) / 100,
-        gananciaMayorPct: Math.round(p.gananciaMayorPct * 100) / 100,
-      };
-    });
+    let items = products
+      .map((p) => {
+        const bregaPct = resolveBregaPct({
+          bregaApplies: p.bregaApplies,
+          categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
+          bregaGlobalPct,
+        });
+        const costoBrecha = Math.round(p.costUsd * (1 + bregaPct / 100) * 100) / 100;
+        const ivaMult = IVA_MULTIPLIERS[p.ivaType];
+        const precioSinIva = Math.round((p.priceDetal / ivaMult) * 100) / 100;
+        const stock = Math.round(p.stock.reduce((s, x) => s + x.quantity, 0) * 1000) / 1000;
+        const effRaw = effectiveGananciaDetalPct({
+          costUsd: p.costUsd,
+          priceDetal: p.priceDetal,
+          gananciaPct: p.gananciaPct,
+          manualPrice: p.manualPrice,
+          ivaMultiplier: ivaMult,
+          bregaPct,
+        });
+        const belowMin = isBelowMinGanancia(effRaw, minGananciaAlertPct);
+        return {
+          code: p.code,
+          name: p.name,
+          brand: p.brand?.name || '',
+          supplier: p.supplier?.name || '',
+          category: p.category?.name || '',
+          brega: p.bregaApplies,
+          stock,
+          cost: Math.round(p.costUsd * 100) / 100,
+          costoBrecha,
+          precioSinIva,
+          gananciaPct: effRaw !== null ? Math.round(effRaw * 100) / 100 : Math.round(p.gananciaPct * 100) / 100,
+          gananciaMayorPct: Math.round(p.gananciaMayorPct * 100) / 100,
+          _belowMin: belowMin,
+        };
+      })
+      .filter((it) => (!lowMarginOnly || it._belowMin) && (!inStockOnly || it.stock > 0))
+      .map(({ _belowMin, ...rest }) => rest);
+
+    if (lowMarginOnly) {
+      items = items.sort((a, b) => a.gananciaPct - b.gananciaPct || b.stock - a.stock || a.code.localeCompare(b.code));
+    }
     return { items, bregaGlobalPct };
   }
 
@@ -1044,6 +1139,8 @@ export class ProductsService {
             gananciaMayorPct: newGananciaMayorPct,
             priceDetal,
             priceMayor,
+            // Si estaba en precio manual, pasa a formula para que el nuevo % gobierne el precio
+            ...(product.manualPrice ? { manualPrice: false } : {}),
             ...priceAudit(userId, 'PRICE_ADJUSTMENT', null, batch),
           },
         });

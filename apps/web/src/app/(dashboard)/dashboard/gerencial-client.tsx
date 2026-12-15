@@ -142,6 +142,12 @@ interface DashboardData {
       d15: CountAccuracyWindow;
       d30: CountAccuracyWindow;
     };
+    lowMargin?: {
+      thresholdPct: number;
+      total: number;
+      withStock: number;
+      totalEvaluated: number;
+    } | null;
   };
   newCustomers: {
     count: number;
@@ -528,7 +534,7 @@ export default function DashboardGerencialClient() {
 
           {/* ═══ Indicadores de inventario (Compras + Auditoría) ═══ */}
           {data.inventory && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className={`grid grid-cols-1 ${data.inventory.lowMargin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
               {/* Quiebre de inventario (Compras) */}
               <Link
                 href="/inventory/alerts"
@@ -589,6 +595,43 @@ export default function DashboardGerencialClient() {
                   </>
                 )}
               </div>
+
+              {/* Utilidad bajo mínimo (opt-in si minGananciaAlertPct > 0 en /config) */}
+              {data.inventory.lowMargin && (() => {
+                const lm = data.inventory.lowMargin!;
+                const withoutStock = Math.max(0, lm.total - lm.withStock);
+                return (
+                  <Link
+                    href="/catalog/price-adjustment?lowMargin=1"
+                    className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5 block cursor-pointer transition-colors hover:border-rose-500/40 hover:bg-slate-800/80"
+                  >
+                    <div className="flex items-center justify-between mb-3">
+                      <span className="text-xs text-slate-400 font-medium uppercase tracking-wider">
+                        Utilidad &lt; {lm.thresholdPct}%
+                      </span>
+                      <div className={`p-2 rounded-lg ${
+                        lm.total === 0
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : lm.withStock > 0
+                            ? 'bg-rose-500/15 text-rose-400'
+                            : 'bg-amber-500/15 text-amber-400'
+                      }`}>
+                        <TrendingDown size={20} />
+                      </div>
+                    </div>
+                    <p className={`text-2xl font-bold tabular-nums mb-1 ${
+                      lm.total === 0 ? 'text-emerald-400' : lm.withStock > 0 ? 'text-rose-400' : 'text-amber-400'
+                    }`}>
+                      {lm.total.toLocaleString()}
+                    </p>
+                    <span className="text-xs text-slate-500">
+                      {lm.total === 0
+                        ? `Todos los ${lm.totalEvaluated.toLocaleString()} artículos cumplen el mínimo`
+                        : `${lm.withStock.toLocaleString()} con stock · ${withoutStock.toLocaleString()} agotados`}
+                    </span>
+                  </Link>
+                );
+              })()}
             </div>
           )}
 

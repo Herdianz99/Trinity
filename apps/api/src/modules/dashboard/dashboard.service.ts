@@ -1,7 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { IvaType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { resolveBregaPct, effectiveCost } from '../../common/pricing';
+import {
+  resolveBregaPct,
+  effectiveCost,
+  effectiveGananciaDetalPct,
+  isBelowMinGanancia,
+} from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
+
+const IVA_MULTIPLIERS: Record<IvaType, number> = {
+  EXEMPT: 1,
+  REDUCED: 1.08,
+  GENERAL: 1.16,
+  SPECIAL: 1.31,
+};
 import {
   caracasToday, caracasDayStart, caracasDayEnd, caracasDateKey, caracasParts,
 } from '../../common/timezone';
@@ -80,6 +93,7 @@ export class DashboardService {
       prevProfit,
       stockout,
       countAccuracy,
+      lowMargin,
       collections,
       payments,
       newCustomers,
@@ -106,6 +120,7 @@ export class DashboardService {
       // una foto del stock actual y la precisión usa ventanas fijas de 15/30 días.
       this.getStockoutRate(),
       this.getCountAccuracy(),
+      this.getLowMarginAlert(),
       // Cobros del periodo (SI respeta el rango, a diferencia del saldo por cobrar).
       this.getCollectionsInPeriod(fromYmd, toYmd),
       // Pagos del periodo (SI respeta el rango, a diferencia del saldo por pagar).
@@ -203,6 +218,7 @@ export class DashboardService {
       inventory: {
         stockout: stockout,
         countAccuracy: countAccuracy,
+        lowMargin: lowMargin,
       },
       newCustomers: {
         count: newCustomers.count,
@@ -253,6 +269,68 @@ export class DashboardService {
     const total = rows[0]?.total || 0;
     const agotados = rows[0]?.agotados || 0;
     return { agotados, total, pct: total > 0 ? Math.round((agotados / total) * 100) : 0 };
+  }
+
+  // ── KPI: Alerta de utilidad mínima (opt-in por empresa) ────────────────────
+  // Cuenta artículos activos no-servicio con costUsd > 0 cuya ganancia detal efectiva
+  // está por debajo de CompanyConfig.minGananciaAlertPct. Usa el mismo helper puro
+  // `effectiveGananciaDetalPct` que /catalog/price-adjustment para garantizar paridad 1:1.
+  // Retorna null cuando el umbral está en 0 (alerta desactivada).
+  private async getLowMarginAlert(): Promise<{
+    thresholdPct: number;
+    total: number;
+    withStock: number;
+    totalEvaluated: number;
+  } | null> {
+    const config = await this.prisma.companyConfig.findUnique({
+      where: { id: 'singleton' },
+      select: { minGananciaAlertPct: true, bregaGlobalPct: true },
+    });
+    const thresholdPct = config?.minGananciaAlertPct || 0;
+    if (thresholdPct <= 0) return null;
+
+    const bregaGlobalPct = config?.bregaGlobalPct || 0;
+    const [catBregaMap, products] = await Promise.all([
+      buildCategoryBregaMap(this.prisma),
+      this.prisma.product.findMany({
+        where: { isActive: true, isService: false, costUsd: { gt: 0 } },
+        select: {
+          costUsd: true,
+          priceDetal: true,
+          gananciaPct: true,
+          manualPrice: true,
+          ivaType: true,
+          bregaApplies: true,
+          categoryId: true,
+          stock: { select: { quantity: true } },
+        },
+      }),
+    ]);
+
+    let total = 0;
+    let withStock = 0;
+    for (const p of products) {
+      const bregaPct = resolveBregaPct({
+        bregaApplies: p.bregaApplies,
+        categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
+        bregaGlobalPct,
+      });
+      const effPct = effectiveGananciaDetalPct({
+        costUsd: p.costUsd,
+        priceDetal: p.priceDetal,
+        gananciaPct: p.gananciaPct,
+        manualPrice: p.manualPrice,
+        ivaMultiplier: IVA_MULTIPLIERS[p.ivaType],
+        bregaPct,
+      });
+      if (isBelowMinGanancia(effPct, thresholdPct)) {
+        total++;
+        const qty = p.stock.reduce((s, x) => s + x.quantity, 0);
+        if (qty > 0) withStock++;
+      }
+    }
+
+    return { thresholdPct, total, withStock, totalEvaluated: products.length };
   }
 
   // ── KPI: Precisión de conteo (Auditoría) ───────────────────────────────────

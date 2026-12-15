@@ -37,3 +37,41 @@ export function computeSellingPrices(args: {
     priceMayor: round2(base * (1 + args.gananciaMayorPct / 100) * args.ivaMultiplier),
   };
 }
+
+/**
+ * % de ganancia detal efectivo sobre el costo con brecha (fuente única de verdad para la alerta
+ * de utilidad mínima en Dashboard, Ajuste de Precios y reportes de utilidad).
+ *
+ * - Si `costUsd <= 0`: retorna `null` (no evaluable).
+ * - Si `manualPrice === false`: retorna `gananciaPct` configurado.
+ * - Si `manualPrice === true`: deriva el % real implícito a partir de `(priceDetal / IVA) / costoEfectivo - 1`.
+ */
+export function effectiveGananciaDetalPct(args: {
+  costUsd: number;
+  priceDetal: number;
+  gananciaPct: number;
+  manualPrice: boolean;
+  ivaMultiplier: number;
+  bregaPct: number;
+}): number | null {
+  if (args.costUsd <= 0) return null;
+  if (!args.manualPrice) return args.gananciaPct;
+  const effCost = effectiveCost(args.costUsd, args.bregaPct);
+  if (effCost <= 0) return null;
+  const iva = args.ivaMultiplier > 0 ? args.ivaMultiplier : 1;
+  const priceNoIva = args.priceDetal / iva;
+  return ((priceNoIva / effCost) - 1) * 100;
+}
+
+/**
+ * Determina si un producto cae bajo el umbral configurado de utilidad mínima.
+ * Con `thresholdPct <= 0` la alerta está desactivada (siempre false).
+ */
+export function isBelowMinGanancia(
+  effectivePct: number | null,
+  thresholdPct: number,
+): boolean {
+  if (thresholdPct <= 0 || effectivePct === null) return false;
+  // Tolerancia mínima de redondeo (1e-4) para no disparar falsos positivos en 40.00% exacto.
+  return effectivePct < thresholdPct - 1e-4;
+}

@@ -3615,3 +3615,6 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
 ALTER TABLE "CreditDebitNoteItem" ADD COLUMN IF NOT EXISTS "invoiceItemId" TEXT;
 CREATE INDEX IF NOT EXISTS "CreditDebitNoteItem_invoiceItemId_idx" ON "CreditDebitNoteItem"("invoiceItemId");
+
+-- Alerta de utilidad minima por articulo (opt-in por empresa; 0 = desactivada)
+ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "minGananciaAlertPct" DOUBLE PRECISION NOT NULL DEFAULT 0;

@@ -66,6 +66,15 @@ export class ProductsUtilidadReportService {
     else if (query.bregaApplies === 'false') f.push('Sin brecha');
     if (query.costMin !== undefined) f.push(`Costo >= $${this.fmtNum(query.costMin)}`);
     if (query.costMax !== undefined) f.push(`Costo <= $${this.fmtNum(query.costMax)}`);
+    if (query.lowMarginOnly === 'true') {
+      const cfg = await this.prisma.companyConfig.findUnique({
+        where: { id: 'singleton' },
+        select: { minGananciaAlertPct: true },
+      });
+      const minPct = cfg?.minGananciaAlertPct || 0;
+      f.push(minPct > 0 ? `Bajo utilidad minima (< ${minPct}%)` : 'Bajo utilidad minima');
+    }
+    if (query.inStockOnly === 'true') f.push('Solo con stock > 0');
     return f.length ? f.join('  |  ') : 'Todos los articulos';
   }
 

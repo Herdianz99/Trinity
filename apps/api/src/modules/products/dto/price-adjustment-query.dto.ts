@@ -43,4 +43,14 @@ export class PriceAdjustmentQueryDto {
   @IsOptional()
   @IsString()
   bregaApplies?: string;
+
+  @ApiProperty({ required: false, description: "'true' = solo productos bajo minGananciaAlertPct" })
+  @IsOptional()
+  @IsString()
+  lowMarginOnly?: string;
+
+  @ApiProperty({ required: false, description: "'true' = solo productos con stock total > 0" })
+  @IsOptional()
+  @IsString()
+  inStockOnly?: string;
 }

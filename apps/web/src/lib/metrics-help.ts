@@ -223,6 +223,13 @@ const DASHBOARD_HELP: MetricHelp[] = [
     formula: 'ítems sin diferencia ÷ ítems auditados × 100',
     explicacion: 'Conteos físicos APROBADOS en los últimos 15 o 30 días (según el selector), sin importar el período del dashboard.',
   },
+  {
+    key: 'dashUtilidadMinima',
+    seccion: 'Inventario (no dependen del período)',
+    titulo: 'Utilidad bajo mínimo',
+    formula: 'artículos activos (sin servicios, costo > $0) con ganancia detal efectiva < umbral configurado en /config',
+    explicacion: 'Solo aparece cuando la empresa configura un porcentaje mínimo en Configuración > Precios y utilidad. Para artículos con precio manual calcula su % real equivalente contra el costo con brecha (sin IVA). Clic abre Ajuste de precios ya filtrado.',
+  },
 
   // Cuentas y caja
   {

@@ -19,6 +19,11 @@ interface Product {
   priceMayor: number;
   ivaType: string;
   bregaApplies: boolean;
+  bregaPct?: number;
+  manualPrice?: boolean;
+  stock?: number;
+  effectiveGananciaPct?: number;
+  belowMinMargin?: boolean;
   category: { id: string; name: string } | null;
   brand: { id: string; name: string } | null;
   supplier: { id: string; name: string } | null;
@@ -62,9 +67,13 @@ export default function PriceAdjustmentPage() {
   const [filterBrand, setFilterBrand] = useState('');
   const [filterSupplier, setFilterSupplier] = useState('');
   const [filterBrega, setFilterBrega] = useState(''); // '' | 'true' | 'false'
+  const [lowMarginOnly, setLowMarginOnly] = useState(false);
+  const [inStockOnly, setInStockOnly] = useState(false);
   const [costMin, setCostMin] = useState('');
   const [costMax, setCostMax] = useState('');
   const [bregaGlobalPct, setBregaGlobalPct] = useState(0);
+  const [minGananciaAlertPct, setMinGananciaAlertPct] = useState(0);
+  const [autoLoadPending, setAutoLoadPending] = useState(false);
   const [integration, setIntegration] = useState<{ enabled: boolean; partnerName: string } | null>(null);
 
   // Product preview state
@@ -114,11 +123,22 @@ export default function PriceAdjustmentPage() {
       if (configRes.ok) {
         const cfg = await configRes.json();
         setBregaGlobalPct(cfg.bregaGlobalPct || 0);
+        setMinGananciaAlertPct(cfg.minGananciaAlertPct || 0);
       }
       if (integRes.ok) setIntegration(await integRes.json());
     }
     fetchMeta();
     fetchHistory();
+
+    // Leer parametros iniciales (?lowMargin=1, ?inStock=1) desde el Dashboard
+    if (typeof window !== 'undefined') {
+      const sp = new URLSearchParams(window.location.search);
+      const wantLow = sp.get('lowMargin') === '1' || sp.get('lowMargin') === 'true';
+      const wantStock = sp.get('inStock') === '1' || sp.get('inStock') === 'true';
+      if (wantLow) setLowMarginOnly(true);
+      if (wantStock) setInStockOnly(true);
+      if (wantLow || wantStock) setAutoLoadPending(true);
+    }
   }, []);
 
   // Reset subcategory when category changes
@@ -126,7 +146,9 @@ export default function PriceAdjustmentPage() {
     setFilterSubcategory('');
   }, [filterCategory]);
 
-  const hasFilters = filterCategory || filterSubcategory || filterBrand || filterSupplier || filterBrega || costMin || costMax;
+  const hasFilters = Boolean(
+    filterCategory || filterSubcategory || filterBrand || filterSupplier || filterBrega || costMin || costMax || lowMarginOnly || inStockOnly
+  );
 
   const fetchPreview = useCallback(async () => {
     if (!hasFilters) return;
@@ -141,6 +163,8 @@ export default function PriceAdjustmentPage() {
     if (filterBrega) params.set('bregaApplies', filterBrega);
     if (costMin) params.set('costMin', costMin);
     if (costMax) params.set('costMax', costMax);
+    if (lowMarginOnly) params.set('lowMarginOnly', 'true');
+    if (inStockOnly) params.set('inStockOnly', 'true');
 
     try {
       const res = await fetch(`/api/proxy/products/price-adjustment?${params}`);
@@ -152,7 +176,14 @@ export default function PriceAdjustmentPage() {
     } finally {
       setLoadingPreview(false);
     }
-  }, [filterCategory, filterSubcategory, filterBrand, filterSupplier, filterBrega, costMin, costMax, hasFilters]);
+  }, [filterCategory, filterSubcategory, filterBrand, filterSupplier, filterBrega, costMin, costMax, lowMarginOnly, inStockOnly, hasFilters]);
+
+  useEffect(() => {
+    if (autoLoadPending && hasFilters) {
+      setAutoLoadPending(false);
+      fetchPreview();
+    }
+  }, [autoLoadPending, hasFilters, fetchPreview]);
 
   async function fetchHistory() {
     setLoadingHistory(true);
@@ -174,6 +205,8 @@ export default function PriceAdjustmentPage() {
     if (filterBrega) params.set('bregaApplies', filterBrega);
     if (costMin) params.set('costMin', costMin);
     if (costMax) params.set('costMax', costMax);
+    if (lowMarginOnly) params.set('lowMarginOnly', 'true');
+    if (inStockOnly) params.set('inStockOnly', 'true');
     window.open(`/api/proxy/products/price-adjustment/report/${format}?${params}`, '_blank');
   }
 
@@ -208,7 +241,7 @@ export default function PriceAdjustmentPage() {
     const newPct = adjustmentType === 'REPLACE' ? val : currentPct + val;
     const effectivePct = Math.max(0, newPct);
 
-    const bregaPct = product.bregaApplies ? bregaGlobalPct : 0;
+    const bregaPct = product.bregaPct ?? (product.bregaApplies ? bregaGlobalPct : 0);
     const ivaMultiplier = IVA_MULTIPLIERS[product.ivaType] || 1.16;
     const price = product.costUsd * (1 + bregaPct / 100) * (1 + effectivePct / 100) * ivaMultiplier;
     return Math.round(price * 100) / 100;
@@ -226,10 +259,15 @@ export default function PriceAdjustmentPage() {
 
   // Precio detal SIN IVA para una ganancia dada (costo + brecha + ganancia, sin el multiplicador de IVA)
   function priceNoIva(product: Product, pct: number): number {
-    const bregaPct = product.bregaApplies ? bregaGlobalPct : 0;
+    const bregaPct = product.bregaPct ?? (product.bregaApplies ? bregaGlobalPct : 0);
     const price = product.costUsd * (1 + bregaPct / 100) * (1 + Math.max(0, pct) / 100);
     return Math.round(price * 100) / 100;
   }
+
+  const selectedManualCount = useMemo(
+    () => products.filter((p) => selectedIds.has(p.id) && p.manualPrice).length,
+    [products, selectedIds],
+  );
 
   const canApply = selectedIds.size > 0 && (gananciaPctInput !== '' || gananciaMayorPctInput !== '');
 
@@ -248,6 +286,8 @@ export default function PriceAdjustmentPage() {
       if (filterSupplier) body.filters.supplierId = filterSupplier;
       if (costMin) body.filters.costMin = parseFloat(costMin);
       if (costMax) body.filters.costMax = parseFloat(costMax);
+      if (lowMarginOnly) body.filters.lowMarginOnly = true;
+      if (inStockOnly) body.filters.inStockOnly = true;
       if (gananciaPctInput !== '') body.gananciaPct = parseFloat(gananciaPctInput);
       if (gananciaMayorPctInput !== '') body.gananciaMayorPct = parseFloat(gananciaMayorPctInput);
 
@@ -292,6 +332,8 @@ export default function PriceAdjustmentPage() {
     }
     if (filters.costMin !== undefined) parts.push(`Costo min: $${filters.costMin}`);
     if (filters.costMax !== undefined) parts.push(`Costo max: $${filters.costMax}`);
+    if (filters.lowMarginOnly) parts.push('Bajo utilidad minima');
+    if (filters.inStockOnly) parts.push('Solo con stock > 0');
     return parts.length > 0 ? parts.join(' | ') : 'Sin filtros';
   }
 
@@ -400,6 +442,7 @@ export default function PriceAdjustmentPage() {
             <button
               onClick={() => {
                 setFilterCategory(''); setFilterSubcategory(''); setFilterBrand(''); setFilterSupplier(''); setFilterBrega('');
+                setLowMarginOnly(false); setInStockOnly(false);
                 setCostMin(''); setCostMax(''); setProducts([]); setPreviewLoaded(false); setSelectedIds(new Set());
               }}
               className="text-xs text-slate-500 hover:text-slate-300 transition-colors py-2 px-2"
@@ -445,6 +488,49 @@ export default function PriceAdjustmentPage() {
               <FileText size={16} /> PDF
             </button>
           </div>
+        </div>
+
+        {/* Filtros rapidos de utilidad minima y existencia */}
+        <div className="flex flex-wrap items-center gap-3 mt-3 pt-3 border-t border-slate-700/40">
+          {minGananciaAlertPct > 0 && (
+            <label
+              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors select-none ${
+                lowMarginOnly
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  : 'bg-slate-900/50 border-slate-700/60 text-slate-300 hover:border-slate-500/60'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={lowMarginOnly}
+                onChange={(e) => {
+                  setLowMarginOnly(e.target.checked);
+                  if (e.target.checked) setAutoLoadPending(true);
+                }}
+                className="rounded border-slate-600 bg-slate-700 text-rose-500 focus:ring-rose-500/40 cursor-pointer"
+              />
+              <AlertTriangle size={13} className={lowMarginOnly ? 'text-rose-400' : 'text-amber-400'} />
+              Bajo utilidad minima (&lt; {minGananciaAlertPct}%)
+            </label>
+          )}
+          <label
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors select-none ${
+              inStockOnly
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-slate-900/50 border-slate-700/60 text-slate-300 hover:border-slate-500/60'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={inStockOnly}
+              onChange={(e) => {
+                setInStockOnly(e.target.checked);
+                if (previewLoaded || lowMarginOnly) setAutoLoadPending(true);
+              }}
+              className="rounded border-slate-600 bg-slate-700 text-emerald-500 focus:ring-emerald-500/40 cursor-pointer"
+            />
+            Solo con stock &gt; 0
+          </label>
         </div>
       </div>
 
@@ -589,6 +675,7 @@ export default function PriceAdjustmentPage() {
                   <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Nombre</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Categoria</th>
                   <th className="text-left px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Marca</th>
+                  <th className="text-right px-3 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Stock</th>
                   <th className="text-center px-3 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Brecha</th>
                   <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Costo USD</th>
                   <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">Gan. Detal%</th>
@@ -601,8 +688,12 @@ export default function PriceAdjustmentPage() {
                   const checked = selectedIds.has(p.id);
                   const newDetalPrice = calculateNewPrice(p, 'detal');
                   const newDetalPct = calculateNewPct(p, 'detal');
-                  const curNoIva = priceNoIva(p, p.gananciaPct);
+                  const effPct = p.effectiveGananciaPct ?? p.gananciaPct;
+                  const curNoIva = p.manualPrice
+                    ? Math.round((p.priceDetal / (IVA_MULTIPLIERS[p.ivaType] || 1.16)) * 100) / 100
+                    : priceNoIva(p, p.gananciaPct);
                   const newNoIva = newDetalPct !== null ? priceNoIva(p, newDetalPct) : null;
+                  const stockQty = p.stock ?? 0;
 
                   return (
                     <tr
@@ -619,9 +710,24 @@ export default function PriceAdjustmentPage() {
                         />
                       </td>
                       <td className="px-4 py-2.5 text-slate-300 font-mono text-xs">{p.code}</td>
-                      <td className="px-4 py-2.5 text-slate-200 font-medium max-w-[260px] truncate">{p.name}</td>
+                      <td className="px-4 py-2.5 text-slate-200 font-medium max-w-[260px]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate">{p.name}</span>
+                          {p.manualPrice && (
+                            <span
+                              title="Precio manual (el % mostrado es la ganancia real equivalente sobre costo+brecha)"
+                              className="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/30"
+                            >
+                              Manual
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td className="px-4 py-2.5 text-slate-400 text-xs">{p.category?.name || '—'}</td>
                       <td className="px-4 py-2.5 text-slate-400 text-xs">{p.brand?.name || '—'}</td>
+                      <td className={`px-3 py-2.5 text-right font-mono text-xs tabular-nums ${stockQty > 0 ? 'text-emerald-400' : 'text-slate-500'}`}>
+                        {stockQty.toLocaleString('es-VE', { maximumFractionDigits: 2 })}
+                      </td>
                       <td className="px-3 py-2.5 text-center">
                         {p.bregaApplies
                           ? <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Si</span>
@@ -629,8 +735,10 @@ export default function PriceAdjustmentPage() {
                       </td>
                       <td className="px-4 py-2.5 text-right text-slate-300 font-mono">${p.costUsd.toFixed(2)}</td>
                       <td className="px-4 py-2.5 text-right">
-                        <span className="text-slate-400 font-mono">{p.gananciaPct}%</span>
-                        {checked && newDetalPct !== null && newDetalPct !== p.gananciaPct && (
+                        <span className={`font-mono ${p.belowMinMargin ? 'text-rose-400 font-semibold' : 'text-slate-400'}`}>
+                          {effPct}%
+                        </span>
+                        {checked && newDetalPct !== null && newDetalPct !== effPct && (
                           <span className="text-amber-400 font-mono text-xs ml-1">&rarr; {newDetalPct}%</span>
                         )}
                       </td>
@@ -748,6 +856,15 @@ export default function PriceAdjustmentPage() {
                     </div>
                   )}
                 </div>
+
+                {selectedManualCount > 0 && (
+                  <div className="bg-violet-500/10 border border-violet-500/25 rounded-lg px-4 py-3 flex items-start gap-2.5">
+                    <AlertTriangle size={16} className="text-violet-400 flex-shrink-0 mt-0.5" />
+                    <p className="text-sm text-violet-200/90">
+                      {selectedManualCount} articulo{selectedManualCount !== 1 ? 's' : ''} tiene{selectedManualCount !== 1 ? 'n' : ''} precio manual y pasara{selectedManualCount !== 1 ? 'n' : ''} a calcularse por formula con el nuevo %.
+                    </p>
+                  </div>
+                )}
 
                 <div className="bg-amber-500/10 border border-amber-500/25 rounded-lg px-4 py-3 flex items-start gap-2.5">
                   <AlertTriangle size={16} className="text-amber-400 flex-shrink-0 mt-0.5" />
