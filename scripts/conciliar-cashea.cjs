@@ -218,6 +218,7 @@ function parseArgs(argv) {
     ajustarMaxDiff: null,
     tolerarFechaBanco: 0,
     fechaRecibo: 'cashea',
+    fechaFija: null,
     soloBancoCruce: false,
     local: false,
     createdBy: null,
@@ -237,6 +238,11 @@ function parseArgs(argv) {
     }
     else if (a === '--tolerar-fecha-banco') opts.tolerarFechaBanco = Number(argv[++i] || 0);
     else if (a === '--fecha-recibo') opts.fechaRecibo = String(argv[++i] || 'cashea').toLowerCase();
+    else if (a === '--fecha-fija') {
+      const f = parseDateYmd(argv[++i]);
+      if (!f) throw new Error('Valor inválido para --fecha-fija (usar YYYY-MM-DD)');
+      opts.fechaFija = f;
+    }
     else if (a === '--todas-sucursales') opts.todasSucursales = true;
     else if (a === '--solo-banco-cruce') opts.soloBancoCruce = true;
     else if (a === '--local') opts.local = true;
@@ -276,6 +282,7 @@ Opciones:
   --ajustar-max-diff <USD>  Igual que --ajustar-al-saldo pero solo cuando la diferencia es <= <USD> (ej. 0.05)
   --tolerar-fecha-banco <N> Acepta que el banco liquide hasta N días después de Cashea (ej. 3 para Bancaribe fin de semana/feriados; default 0 = fecha exacta)
   --fecha-recibo <cashea|banco> Fecha que lleva el recibo en borrador (default: cashea)
+  --fecha-fija <YYYY-MM-DD> Consolida todas las CxC válidas en 1 solo recibo con esta fecha y su tasa BCV
   --solo-banco-cruce        Solo prueba el cruce Cashea vs Banco sin conectarse a Trinity
   --local                   Conecta a la BD local (apps/api/.env) en vez de SSH al servidor
   --created-by <email>      Email del usuario creador de los recibos (default: ADMIN activo)
@@ -318,6 +325,7 @@ function isUsdAmountHeader(h) {
   }
   return (
     h.includes('monto asignado') ||
+    h === 'monto financiado' ||
     h.includes('usd') ||
     h === 'monto' ||
     h.includes('total factoring') ||
@@ -1616,7 +1624,13 @@ function main() {
     console.log(`  → Filas válidas para cruzar con Trinity: ${validatedRows.length}`);
   }
 
-  // 4) Agrupar por (Fecha, Orden) — Regla #2
+  // 4) Aplicar --fecha-fija si se solicitó consolidar todo en 1 solo recibo
+  if (opts.fechaFija) {
+    validatedRows = validatedRows.map((r) => ({ ...r, casheaFechaOriginal: r.fecha, fecha: opts.fechaFija }));
+    console.log(`✔ Fecha fija aplicada: ${opts.fechaFija} (todas las CxC válidas irán en 1 solo recibo)`);
+  }
+
+  // 5) Agrupar por (Fecha, Orden) — Regla #2
   const groups = groupByDateAndOrder(validatedRows);
   const groupedCount = validatedRows.length - groups.length;
   console.log(`✔ Agrupación por (Fecha, Orden): ${groups.length} líneas (${groupedCount} pagos del mismo día consolidados en su orden)`);
