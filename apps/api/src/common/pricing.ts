@@ -124,6 +124,87 @@ export function computeSellingPrices(args: {
   };
 }
 
+export interface ForcedBregaPriceInput {
+  basePrice: number; // precio actual con IVA (ej. priceDetal o priceMayor del catálogo)
+  costUsd: number;
+  gananciaPct: number;
+  gananciaMayorPct: number;
+  priceType?: 'DETAL' | 'MAYOR';
+  ivaType: string;
+  manualPrice: boolean;
+  isService: boolean;
+  bregaApplies: boolean;
+  categoryBregaPct: number; // brecha de la categoría RAÍZ del producto (0 si no tiene)
+  bregaGlobalPct: number;
+}
+
+export interface ForcedBregaPriceResult {
+  priceWithBrega: number;
+  appliedExtraBregaPct: number; // > 0 solo cuando el producto NO tenía brecha y se le forzó ahora
+  effectiveBregaPct: number; // brecha efectiva total del producto (su brecha real o la forzada)
+}
+
+/**
+ * Calcula el precio con brecha forzada en el POS (opción "Agregar brecha" en cajas fiscales).
+ * - Si el producto YA tiene brecha (`bregaApplies === true`): NO duplica brecha; devuelve `basePrice` intacto.
+ * - Si es un servicio (`isService === true`): NO aplica brecha; devuelve `basePrice` intacto.
+ * - Si NO tiene brecha: resuelve la brecha de su categoría raíz (si > 0) o la global de la empresa:
+ *   - Producto por fórmula (`!manualPrice && costUsd > 0`): recalcula con `computeSellingPrices` (Detal o Mayor).
+ *   - Producto con precio manual (`manualPrice` o `costUsd <= 0`): `round2(basePrice * (1 + bregaPct / 100))`.
+ */
+export function computePriceWithForcedBrega(
+  args: ForcedBregaPriceInput,
+): ForcedBregaPriceResult {
+  const originalBregaPct = resolveBregaPct({
+    bregaApplies: args.bregaApplies,
+    categoryBregaPct: args.categoryBregaPct,
+    bregaGlobalPct: args.bregaGlobalPct,
+  });
+
+  if (args.isService || args.bregaApplies) {
+    return {
+      priceWithBrega: round2(args.basePrice),
+      appliedExtraBregaPct: 0,
+      effectiveBregaPct: originalBregaPct,
+    };
+  }
+
+  const forcedBregaPct = resolveBregaPct({
+    bregaApplies: true,
+    categoryBregaPct: args.categoryBregaPct,
+    bregaGlobalPct: args.bregaGlobalPct,
+  });
+
+  if (forcedBregaPct <= 0) {
+    return {
+      priceWithBrega: round2(args.basePrice),
+      appliedExtraBregaPct: 0,
+      effectiveBregaPct: 0,
+    };
+  }
+
+  let priceWithBrega: number;
+  if (!args.manualPrice && args.costUsd > 0) {
+    const ivaMultiplier = 1 + (IVA_RATE_BY_TYPE[args.ivaType] || 0);
+    const prices = computeSellingPrices({
+      costUsd: args.costUsd,
+      gananciaPct: args.gananciaPct,
+      gananciaMayorPct: args.gananciaMayorPct,
+      ivaMultiplier,
+      bregaPct: forcedBregaPct,
+    });
+    priceWithBrega = args.priceType === 'MAYOR' ? prices.priceMayor : prices.priceDetal;
+  } else {
+    priceWithBrega = round2(args.basePrice * (1 + forcedBregaPct / 100));
+  }
+
+  return {
+    priceWithBrega,
+    appliedExtraBregaPct: forcedBregaPct,
+    effectiveBregaPct: forcedBregaPct,
+  };
+}
+
 /**
  * % de ganancia detal efectivo sobre el costo con brecha (fuente única de verdad para la alerta
  * de utilidad mínima en Dashboard, Ajuste de Precios y reportes de utilidad).

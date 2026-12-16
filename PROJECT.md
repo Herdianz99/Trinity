@@ -99,6 +99,14 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 208 (2026-12-16) — Opción "Agregar brecha" en el POS (cajas fiscales) + Fix timeout compras grandes + Conciliación Cashea
+- **Spec y plan:** `docs/superpowers/specs/2026-12-16-pos-agregar-brecha-design.md` y `docs/superpowers/plans/2026-12-16-pos-agregar-brecha.md`.
+- **BD (migración `20261216160000_pos_apply_brecha` + `deploy/fix-schema.sql`):** nueva columna `Invoice.applyBrecha` (`default false`), reutilizando el mismo opt-in `CompanyConfig.allowPosExcludeIva` para activar ambos interruptores del POS (**Quitar IVA** en cajas no fiscales y **Agregar brecha** en cajas fiscales).
+- **Motor puro y API (`common/pricing.ts` + `pricing.check.ts` 14/14 OK, `invoices`, `quotations`, `combos`):** `computePriceWithForcedBrega()` calcula el precio con brecha (categoría raíz si `> 0` o `bregaGlobalPct`) únicamente a artículos sin brecha (`!bregaApplies`, `!isService`) sin duplicar brecha a los que ya la tienen. `InvoicesService.assertCanApplyBrecha()` exige `allowPosExcludeIva`, rol `CASHIER | SUPERVISOR | ADMIN`, caja fiscal (`serie.isFiscal === true`) y mutua exclusión con `excludeIva`; registra `InvoiceItem.costUsd` con la brecha efectiva para reportes de margen y enriquece `findOne()`/`retake()` y `CombosService.getActiveForPos()` con metadatos de brecha. `QuotationsService.create()` también soporta `applyBrecha`.
+- **Web (`/config` + `/sales/pos` + `lib/pos-iva.ts`):** etiqueta actualizada en `/config` e interruptor contextual en el carrito del POS (escritorio y móvil) que muestra **"Agregar brecha"** / **"Brecha activa"** en cajas fiscales y **"Quitar IVA"** en cajas no fiscales, con auto-apagado al cambiar de caja, preview en vivo (precio tachado → precio con brecha + badge `Brecha +X%`), edición manual, retoma de pre-facturas, contado/crédito y cotizaciones.
+- **Fix compras grandes (`purchase-orders.service.ts`):** timeout de Prisma `$transaction` ampliado a `120s` (`maxWait: 15s`) en `process()` y `applySuggestedPrices()` para facturas con cientos de ítems.
+- **Conciliación Cashea (`scripts/conciliar-cashea.cjs`):** soporte para reportes de desembolso semanal con columna `Monto financiado` y flag `--fecha-fija YYYY-MM-DD` para consolidar en 1 solo recibo borrador.
+
 #### Sesión 207 (2026-12-15) — Opción "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales)
 - **Spec y plan:** `docs/superpowers/specs/2026-12-15-pos-quitar-iva-design.md` y `docs/superpowers/plans/2026-12-15-pos-quitar-iva.md`.
 - **BD (migración `20261215120000_pos_exclude_iva` + `deploy/fix-schema.sql`):** `CompanyConfig.allowPosExcludeIva` (opt-in, default `false`) e `Invoice.excludeIva` (default `false`).

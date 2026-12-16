@@ -74,6 +74,11 @@ export class CreateInvoiceDto {
   @IsBoolean()
   excludeIva?: boolean;
 
+  @ApiProperty({ required: false, description: 'Agregar brecha a artículos sin brecha desde el POS (opt-in por empresa, solo cajas fiscales)' })
+  @IsOptional()
+  @IsBoolean()
+  applyBrecha?: boolean;
+
   @ApiProperty({ type: [CreateInvoiceItemDto] })
   @IsArray()
   @ValidateNested({ each: true })

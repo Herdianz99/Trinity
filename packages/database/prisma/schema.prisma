@@ -301,7 +301,7 @@ model CompanyConfig {
   requireCustomerAddress         Boolean  @default(false)
   // Boton "Tomar ubicacion" (GPS para despachos) en el formulario de cliente del POS. Opt-in (pensado para la mayor).
   customerLocationInPos          Boolean  @default(false)
-  // Opt-in por empresa: permite quitar el IVA a los articulos en el POS (solo cajas no fiscales, roles CASHIER/SUPERVISOR/ADMIN).
+  // Opt-in por empresa: permite quitar el IVA (cajas no fiscales) y agregar brecha (cajas fiscales) en el POS (roles CASHIER/SUPERVISOR/ADMIN).
   allowPosExcludeIva             Boolean  @default(false)
   // Portal de pedidos para clientes (rol CLIENT). Apagado = los CLIENT no pueden entrar.
   clientPortalEnabled            Boolean  @default(false)
@@ -1618,6 +1618,8 @@ model Invoice {
   paidAt                  DateTime?
   // Marca explícita cuando el cajero/supervisor quitó el IVA desde el POS (solo cajas no fiscales).
   excludeIva              Boolean                @default(false)
+  // Marca explícita cuando el cajero/supervisor agregó brecha desde el POS a artículos sin brecha (solo cajas fiscales).
+  applyBrecha             Boolean                @default(false)
   notes                   String?
   items                   InvoiceItem[]
   payments                Payment[]

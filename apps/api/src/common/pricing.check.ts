@@ -7,6 +7,7 @@ import {
   isBelowMinGanancia,
   stripIvaUnitPrice,
   computeInvoiceLineTotals,
+  computePriceWithForcedBrega,
 } from './pricing.ts';
 
 let passed = 0;
@@ -171,6 +172,134 @@ test('computeInvoiceLineTotals con excludeIva=false mantiene el IVA normal del p
   assert.strictEqual(normal.effectiveIvaType, 'GENERAL');
   assert.ok(Math.abs(normal.totalUsd - 9.4) < 0.001);
   assert.ok(normal.ivaAmount > 1.29 && normal.ivaAmount < 1.3);
+});
+
+test('computePriceWithForcedBrega aplica brecha global a producto sin brecha (formula Detal y Mayor)', () => {
+  // Costo $5, ganancia Detal 40%, Mayor 20%, IVA 16%, brecha global 15%
+  // Sin brecha Detal: 5 * 1.40 * 1.16 = $8.12; con brecha 15%: 5 * 1.15 * 1.40 * 1.16 = $9.34
+  const detal = computePriceWithForcedBrega({
+    basePrice: 8.12,
+    costUsd: 5,
+    gananciaPct: 40,
+    gananciaMayorPct: 20,
+    priceType: 'DETAL',
+    ivaType: 'GENERAL',
+    manualPrice: false,
+    isService: false,
+    bregaApplies: false,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 15,
+  });
+  assert.strictEqual(detal.priceWithBrega, 9.34);
+  assert.strictEqual(detal.appliedExtraBregaPct, 15);
+  assert.strictEqual(detal.effectiveBregaPct, 15);
+
+  // Mayor: 5 * 1.15 * 1.20 * 1.16 = $8.004 -> $8.00
+  const mayor = computePriceWithForcedBrega({
+    basePrice: 6.96,
+    costUsd: 5,
+    gananciaPct: 40,
+    gananciaMayorPct: 20,
+    priceType: 'MAYOR',
+    ivaType: 'GENERAL',
+    manualPrice: false,
+    isService: false,
+    bregaApplies: false,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 15,
+  });
+  assert.strictEqual(mayor.priceWithBrega, 8);
+  assert.strictEqual(mayor.appliedExtraBregaPct, 15);
+  assert.strictEqual(mayor.effectiveBregaPct, 15);
+});
+
+test('computePriceWithForcedBrega prioriza brecha de categoria raiz sobre la global', () => {
+  // Costo $10, ganancia 30%, IVA 16%, categoria raiz 25% (global 15%) -> 10 * 1.25 * 1.30 * 1.16 = $18.85
+  const res = computePriceWithForcedBrega({
+    basePrice: 15.08,
+    costUsd: 10,
+    gananciaPct: 30,
+    gananciaMayorPct: 20,
+    priceType: 'DETAL',
+    ivaType: 'GENERAL',
+    manualPrice: false,
+    isService: false,
+    bregaApplies: false,
+    categoryBregaPct: 25,
+    bregaGlobalPct: 15,
+  });
+  assert.strictEqual(res.priceWithBrega, 18.85);
+  assert.strictEqual(res.appliedExtraBregaPct, 25);
+  assert.strictEqual(res.effectiveBregaPct, 25);
+});
+
+test('computePriceWithForcedBrega NO duplica brecha si el producto ya tiene bregaApplies=true', () => {
+  const res = computePriceWithForcedBrega({
+    basePrice: 9.34,
+    costUsd: 5,
+    gananciaPct: 40,
+    gananciaMayorPct: 20,
+    priceType: 'DETAL',
+    ivaType: 'GENERAL',
+    manualPrice: false,
+    isService: false,
+    bregaApplies: true,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 15,
+  });
+  assert.strictEqual(res.priceWithBrega, 9.34);
+  assert.strictEqual(res.appliedExtraBregaPct, 0);
+  assert.strictEqual(res.effectiveBregaPct, 15);
+});
+
+test('computePriceWithForcedBrega escala precio manual y respeta servicios y brecha 0%', () => {
+  const manual = computePriceWithForcedBrega({
+    basePrice: 10,
+    costUsd: 5,
+    gananciaPct: 40,
+    gananciaMayorPct: 20,
+    priceType: 'DETAL',
+    ivaType: 'GENERAL',
+    manualPrice: true,
+    isService: false,
+    bregaApplies: false,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 20,
+  });
+  assert.strictEqual(manual.priceWithBrega, 12);
+  assert.strictEqual(manual.appliedExtraBregaPct, 20);
+
+  const service = computePriceWithForcedBrega({
+    basePrice: 25,
+    costUsd: 0,
+    gananciaPct: 0,
+    gananciaMayorPct: 0,
+    priceType: 'DETAL',
+    ivaType: 'EXEMPT',
+    manualPrice: true,
+    isService: true,
+    bregaApplies: false,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 20,
+  });
+  assert.strictEqual(service.priceWithBrega, 25);
+  assert.strictEqual(service.appliedExtraBregaPct, 0);
+
+  const zeroBrecha = computePriceWithForcedBrega({
+    basePrice: 8.12,
+    costUsd: 5,
+    gananciaPct: 40,
+    gananciaMayorPct: 20,
+    priceType: 'DETAL',
+    ivaType: 'GENERAL',
+    manualPrice: false,
+    isService: false,
+    bregaApplies: false,
+    categoryBregaPct: 0,
+    bregaGlobalPct: 0,
+  });
+  assert.strictEqual(zeroBrecha.priceWithBrega, 8.12);
+  assert.strictEqual(zeroBrecha.appliedExtraBregaPct, 0);
 });
 
 console.log(`ALL ${passed} PRICING CHECKS PASSED`);

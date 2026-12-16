@@ -48,6 +48,8 @@ import {
   stripIvaUnitPrice,
   netToInternalPriceWithIva,
   canRoleExcludeIva,
+  buildCategoryBregaLookup,
+  computePosForcedBregaPrice,
 } from '@/lib/pos-iva';
 import { useNavGuard } from '@/components/nav-guard';
 import SeniatModal from '@/components/seniat-modal';
@@ -109,7 +111,13 @@ interface PosRewardProduct {
   supplierRef?: string | null;
   name: string;
   priceDetal: number;
+  priceMayor?: number;
   ivaType: string;
+  bregaApplies?: boolean;
+  costUsd?: number;
+  gananciaPct?: number;
+  gananciaMayorPct?: number;
+  manualPrice?: boolean;
   categoryId: string | null;
   brandId: string | null;
   isService: boolean;
@@ -124,6 +132,12 @@ interface CartItem {
   name: string;
   unitPrice: number;
   originalPrice: number;
+  priceMayor?: number;
+  bregaApplies?: boolean;
+  costUsd?: number;
+  gananciaPct?: number;
+  gananciaMayorPct?: number;
+  manualPrice?: boolean;
   quantity: number;
   ivaType: string;
   stock: number;
@@ -516,7 +530,7 @@ export default function POSPage() {
   const [userId, setUserId] = useState('');
   const [userRole, setUserRole] = useState('');
   const [userPermissions, setUserPermissions] = useState<string[]>([]);
-  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; allowPosExcludeIva?: boolean; defaultCustomerId?: string | null; combosEnabled?: boolean } | null>(null);
+  const [companyConfig, setCompanyConfig] = useState<{ isIGTFContributor: boolean; igtfPct: number; fiscalCreditCode?: string; companyName?: string; rif?: string; address?: string; phone?: string; allowNegativeStock?: boolean; requireCustomerAddress?: boolean; customerLocationInPos?: boolean; allowPosExcludeIva?: boolean; bregaGlobalPct?: number; defaultCustomerId?: string | null; combosEnabled?: boolean } | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethodData[]>([]);
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
   const [scannerActive, setScannerActive] = useState(false);
@@ -544,8 +558,11 @@ export default function POSPage() {
   // Descuento en lote (mismo % a todas las lineas del carrito)
   const [bulkDiscount, setBulkDiscount] = useState('');
 
-  // Quitar IVA en el POS (opt-in CompanyConfig.allowPosExcludeIva, solo cajas no fiscales, roles CASHIER/SUPERVISOR/ADMIN)
+  // Quitar IVA (cajas no fiscales) y Agregar brecha (cajas fiscales) en el POS
+  // (opt-in compartido CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN)
   const [excludeIva, setExcludeIva] = useState(false);
+  const [applyBrecha, setApplyBrecha] = useState(false);
+  const [categoryBregaMap, setCategoryBregaMap] = useState<Map<string, number>>(() => new Map());
 
   // Client modal state
   const [showCreateClient, setShowCreateClient] = useState(false);
@@ -883,9 +900,19 @@ export default function POSPage() {
             requireCustomerAddress: data.requireCustomerAddress ?? false,
             customerLocationInPos: data.customerLocationInPos ?? false,
             allowPosExcludeIva: !!data.allowPosExcludeIva,
+            bregaGlobalPct: Number(data.bregaGlobalPct || 0),
             defaultCustomerId: data.defaultCustomerId || null,
             combosEnabled: !!data.combosEnabled,
           });
+          if (data.allowPosExcludeIva) {
+            fetch('/api/proxy/categories')
+              .then(rCat => (rCat.ok ? rCat.json() : null))
+              .then(catData => {
+                const list = Array.isArray(catData) ? catData : Array.isArray(catData?.data) ? catData.data : [];
+                setCategoryBregaMap(buildCategoryBregaLookup(list));
+              })
+              .catch(() => {});
+          }
           if (data.combosEnabled) {
             fetch('/api/proxy/combos/active')
               .then(r2 => (r2.ok ? r2.json() : null))
@@ -943,6 +970,7 @@ export default function POSPage() {
   const clearCart = useCallback(() => {
     setCartState({ items: [], appliedCombos: [], suggestions: [] });
     setExcludeIva(false);
+    setApplyBrecha(false);
   }, []);
 
   // Re-evaluar carrito automáticamente si cambia la configuración de combos o el cliente (isGroupCompany)
@@ -972,7 +1000,20 @@ export default function POSPage() {
 
       const metaMap = new Map<
         string,
-        { categoryId: string | null; brandId: string | null; code?: string; supplierRef?: string | null; stock?: number; isService?: boolean }
+        {
+          categoryId: string | null;
+          brandId: string | null;
+          code?: string;
+          supplierRef?: string | null;
+          stock?: number;
+          isService?: boolean;
+          priceMayor?: number;
+          bregaApplies?: boolean;
+          costUsd?: number;
+          gananciaPct?: number;
+          gananciaMayorPct?: number;
+          manualPrice?: boolean;
+        }
       >();
       const missingIds: string[] = [];
 
@@ -985,6 +1026,12 @@ export default function POSPage() {
             code: rp.code,
             supplierRef: rp.supplierRef ?? null,
             isService: rp.isService,
+            priceMayor: rp.priceMayor,
+            bregaApplies: rp.bregaApplies,
+            costUsd: rp.costUsd,
+            gananciaPct: rp.gananciaPct,
+            gananciaMayorPct: rp.gananciaMayorPct,
+            manualPrice: rp.manualPrice,
           });
         } else {
           missingIds.push(pid);
@@ -1008,6 +1055,12 @@ export default function POSPage() {
             supplierRef: p.supplierRef ?? null,
             stock: sellableStock(p),
             isService: !!p.isService,
+            priceMayor: p.priceMayor,
+            bregaApplies: p.bregaApplies,
+            costUsd: p.costUsd,
+            gananciaPct: p.gananciaPct,
+            gananciaMayorPct: p.gananciaMayorPct,
+            manualPrice: p.manualPrice,
           });
         }
       }
@@ -1026,6 +1079,12 @@ export default function POSPage() {
             supplierRef: item.supplierRef ?? m.supplierRef ?? null,
             stock: m.stock !== undefined ? m.stock : item.stock,
             isService: m.isService !== undefined ? m.isService : item.isService,
+            priceMayor: item.priceMayor !== undefined ? item.priceMayor : m.priceMayor,
+            bregaApplies: item.bregaApplies !== undefined ? item.bregaApplies : m.bregaApplies,
+            costUsd: item.costUsd !== undefined ? item.costUsd : m.costUsd,
+            gananciaPct: item.gananciaPct !== undefined ? item.gananciaPct : m.gananciaPct,
+            gananciaMayorPct: item.gananciaMayorPct !== undefined ? item.gananciaMayorPct : m.gananciaMayorPct,
+            manualPrice: item.manualPrice !== undefined ? item.manualPrice : m.manualPrice,
           };
         });
         return recomputeCartCombos(enriched, comboEvalCtxRef.current);
@@ -1116,15 +1175,23 @@ export default function POSPage() {
       setExcludeIva(false);
       setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
     }
+    if (!cr?.serie?.isFiscal && applyBrecha) {
+      setApplyBrecha(false);
+      setMessage({ type: 'error', text: 'Se desactivó "Agregar brecha" porque la caja seleccionada no es fiscal.' });
+    }
   }
 
-  // Si se carga o selecciona una caja fiscal mientras "Quitar IVA" estaba activo, apagarlo automáticamente.
+  // Si cambia la caja seleccionada, apagar automáticamente el ajuste incompatible (fiscal vs no fiscal).
   useEffect(() => {
     if (excludeIva && selectedCashRegister?.serie?.isFiscal) {
       setExcludeIva(false);
       setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
     }
-  }, [excludeIva, selectedCashRegister?.serie?.isFiscal]);
+    if (applyBrecha && selectedCashRegister && !selectedCashRegister.serie?.isFiscal) {
+      setApplyBrecha(false);
+      setMessage({ type: 'error', text: 'Se desactivó "Agregar brecha" porque la caja seleccionada no es fiscal.' });
+    }
+  }, [excludeIva, applyBrecha, selectedCashRegister?.id, selectedCashRegister?.serie?.isFiscal]);
 
   async function openCashSession(cashRegisterId: string) {
     try {
@@ -1161,7 +1228,9 @@ export default function POSPage() {
         if (data?.items) {
           setExistingInvoiceId(data.id);
           const wasExcludeIva = !!data.excludeIva;
+          const wasApplyBrecha = !!data.applyBrecha;
           setExcludeIva(wasExcludeIva);
+          setApplyBrecha(wasApplyBrecha);
           const loadedItems: CartItem[] = data.items.map((item: any, idx: number) => {
             const catalogIvaType = item.productIvaType || item.ivaType || 'GENERAL';
             const storedIvaRate = IVA_RATES[item.ivaType] || 0;
@@ -1188,12 +1257,19 @@ export default function POSPage() {
               name: item.productName,
               unitPrice: priceWithIva,
               originalPrice,
+              priceMayor: item.priceMayor ?? undefined,
+              bregaApplies: item.productBregaApplies !== undefined ? !!item.productBregaApplies : undefined,
+              costUsd: item.productCostUsd ?? undefined,
+              gananciaPct: item.productGananciaPct ?? undefined,
+              gananciaMayorPct: item.productGananciaMayorPct ?? undefined,
+              manualPrice: item.productManualPrice ?? undefined,
               quantity: item.quantity,
               ivaType: catalogIvaType,
               stock: 999,
               priceOverridden: isReward ? false : (item.priceOverridden || false),
               discountPct: item.discountPct || 0,
-              categoryId: item.categoryId ?? null,
+              isService: item.productIsService ?? false,
+              categoryId: item.productCategoryId ?? item.categoryId ?? null,
               brandId: item.brandId ?? null,
               comboId: item.comboId ?? null,
               comboName: item.comboName ?? null,
@@ -1440,6 +1516,12 @@ export default function POSPage() {
         name: product.name,
         unitPrice: product.priceDetal,
         originalPrice: product.priceDetal,
+        priceMayor: product.priceMayor ?? undefined,
+        bregaApplies: product.bregaApplies !== undefined ? !!product.bregaApplies : true,
+        costUsd: product.costUsd ?? 0,
+        gananciaPct: product.gananciaPct ?? 0,
+        gananciaMayorPct: product.gananciaMayorPct ?? 0,
+        manualPrice: !!product.manualPrice,
         quantity: 1,
         ivaType: product.ivaType || 'GENERAL',
         stock: stockQty,
@@ -1508,7 +1590,13 @@ export default function POSPage() {
       supplierRef: rp.supplierRef ?? null,
       name: rp.name,
       priceDetal: rp.priceDetal,
+      priceMayor: rp.priceMayor,
       ivaType: rp.ivaType,
+      bregaApplies: rp.bregaApplies,
+      costUsd: rp.costUsd,
+      gananciaPct: rp.gananciaPct,
+      gananciaMayorPct: rp.gananciaMayorPct,
+      manualPrice: rp.manualPrice,
       categoryId: rp.categoryId,
       brandId: rp.brandId,
       isService: rp.isService,
@@ -1686,6 +1774,15 @@ export default function POSPage() {
               priceOverridden: isOverridden,
             };
           }
+          if (isApplyBrechaActive) {
+            const forced = computeItemForcedBrega(i, i.originalPrice);
+            const isOverridden = Math.abs(val - forced.priceWithBrega) > 0.001;
+            return {
+              ...i,
+              unitPrice: isOverridden ? val : i.originalPrice,
+              priceOverridden: isOverridden,
+            };
+          }
           return {
             ...i,
             unitPrice: val,
@@ -1719,14 +1816,56 @@ export default function POSPage() {
   // Calculate totals — priceDetal includes IVA, extract base for proper breakdown
   const serieIsVatExempt = selectedCashRegister?.serie?.isVatExempt === true;
   const serieIsFiscal = selectedCashRegister?.serie?.isFiscal === true;
-  const showExcludeIvaToggle =
-    !!companyConfig?.allowPosExcludeIva &&
-    canRoleExcludeIva(userRole) &&
-    !serieIsVatExempt;
-  const isExcludeIvaActive = showExcludeIvaToggle && excludeIva && !serieIsFiscal;
+  const bregaGlobalPct = Number(companyConfig?.bregaGlobalPct || 0);
+  const canUsePosPriceMode =
+    !!companyConfig?.allowPosExcludeIva && canRoleExcludeIva(userRole);
+  const showExcludeIvaToggle = canUsePosPriceMode && !serieIsFiscal && !serieIsVatExempt;
+  const showApplyBrechaToggle = canUsePosPriceMode && serieIsFiscal;
+  const isExcludeIvaActive = showExcludeIvaToggle && excludeIva;
+  const isApplyBrechaActive = showApplyBrechaToggle && applyBrecha;
   const effectiveNoIva = serieIsVatExempt || isExcludeIvaActive;
-  const getDisplayUnitPrice = (item: CartItem) =>
-    isExcludeIvaActive ? stripIvaUnitPrice(item.unitPrice, item.ivaType) : item.unitPrice;
+
+  const computeItemForcedBrega = (item: CartItem, basePriceOverride?: number) => {
+    const basePrice = basePriceOverride ?? item.unitPrice;
+    if (item.priceOverridden && basePriceOverride === undefined) {
+      return { priceWithBrega: basePrice, appliedExtraBregaPct: 0 };
+    }
+    // En combos de precio fijo (REWARD), no se altera el precio promocional fijo ya calculado
+    if (item.comboRole === 'REWARD') {
+      return { priceWithBrega: basePrice, appliedExtraBregaPct: 0 };
+    }
+    const isMayorPrice =
+      item.priceMayor != null &&
+      Math.abs(basePrice - item.priceMayor) < 0.005 &&
+      Math.abs(item.priceMayor - item.originalPrice) >= 0.005;
+    const catBregaPct = item.categoryId ? (categoryBregaMap.get(item.categoryId) ?? 0) : 0;
+    return computePosForcedBregaPrice({
+      basePrice,
+      costUsd: item.costUsd,
+      gananciaPct: item.gananciaPct,
+      gananciaMayorPct: item.gananciaMayorPct,
+      priceType: isMayorPrice ? 'MAYOR' : 'DETAL',
+      ivaType: item.ivaType,
+      manualPrice: item.manualPrice,
+      isService: item.isService,
+      bregaApplies: item.bregaApplies,
+      categoryBregaPct: catBregaPct,
+      bregaGlobalPct,
+    });
+  };
+
+  const getItemBrechaInfo = (item: CartItem) =>
+    isApplyBrechaActive
+      ? computeItemForcedBrega(item)
+      : { priceWithBrega: item.unitPrice, appliedExtraBregaPct: 0 };
+
+  const getDisplayUnitPrice = (item: CartItem) => {
+    if (isExcludeIvaActive) return stripIvaUnitPrice(item.unitPrice, item.ivaType);
+    if (isApplyBrechaActive) return computeItemForcedBrega(item).priceWithBrega;
+    return item.unitPrice;
+  };
+
+  let brechaAffectedCount = 0;
   const ivaByType: Record<string, number> = {};
   const productQtyMap = new Map<string, number>();
   let subtotalUsd = 0;
@@ -1734,6 +1873,9 @@ export default function POSPage() {
   let ivaBsAccum = 0;
   cart.forEach(i => {
     productQtyMap.set(i.productId, roundQty2((productQtyMap.get(i.productId) || 0) + i.quantity));
+    const brechaInfo = getItemBrechaInfo(i);
+    if (brechaInfo.appliedExtraBregaPct > 0) brechaAffectedCount++;
+    const effectivePriceWithIva = isApplyBrechaActive ? brechaInfo.priceWithBrega : i.unitPrice;
     const originalRate = IVA_RATES[i.ivaType] || 0;
     const effectiveRate = effectiveNoIva ? 0 : originalRate;
     const discountMultiplier = 1 - (i.discountPct || 0) / 100;
@@ -1742,7 +1884,7 @@ export default function POSPage() {
     // para que precioUnitario × cantidad cuadre exacto con lo mostrado en pantalla y el API.
     const baseUnitPrice = isExcludeIvaActive
       ? stripIvaUnitPrice(i.unitPrice, i.ivaType)
-      : i.unitPrice / (1 + originalRate);
+      : effectivePriceWithIva / (1 + originalRate);
     const basePrice = baseUnitPrice * discountMultiplier;
     const lineSubtotal = basePrice * i.quantity;
     const iva = lineSubtotal * effectiveRate;
@@ -1759,57 +1901,109 @@ export default function POSPage() {
   const totalUsd = subtotalUsd + totalIva;
   const totalBs = Math.round((subtotalBsAccum + ivaBsAccum) * 100) / 100;
 
-  // Interruptor "Quitar IVA" (opt-in por empresa, solo CASHIER/SUPERVISOR/ADMIN, solo cajas no fiscales)
+  // Interruptor contextual en cabecera del carrito (opt-in CompanyConfig.allowPosExcludeIva,
+  // solo CASHIER/SUPERVISOR/ADMIN):
+  // - Caja NO fiscal (no exenta): "Quitar IVA"
+  // - Caja FISCAL: "Agregar brecha" (calcula artículos sin brecha como si llevaran brecha)
   const renderExcludeIvaToggle = (compact = false) => {
+    if (showApplyBrechaToggle) {
+      return (
+        <div className={compact ? 'px-3 pt-2' : 'px-3 pt-2.5'}>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isApplyBrechaActive}
+            onClick={() => {
+              setApplyBrecha(prev => !prev);
+              setExcludeIva(false);
+              setEditingPriceItemId(null);
+            }}
+            title={
+              isApplyBrechaActive
+                ? 'Haz clic para volver a los precios originales del catálogo'
+                : 'Calcula los artículos sin brecha como si tuvieran brecha (caja fiscal)'
+            }
+            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-all ${
+              isApplyBrechaActive
+                ? 'bg-sky-500/15 border-sky-500/50 text-sky-200 shadow-sm shadow-sky-500/10'
+                : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-sky-500/40 hover:bg-slate-800'
+            }`}
+          >
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                <span>{isApplyBrechaActive ? 'Brecha activa' : 'Agregar brecha'}</span>
+                {bregaGlobalPct > 0 && (
+                  <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full border ${
+                    isApplyBrechaActive
+                      ? 'bg-sky-500/20 text-sky-200 border-sky-400/40'
+                      : 'bg-slate-700/60 text-slate-400 border-slate-600/60'
+                  }`}>
+                    +{bregaGlobalPct}%
+                  </span>
+                )}
+              </div>
+              <p className={`text-[10px] leading-tight mt-0.5 ${isApplyBrechaActive ? 'text-sky-300/80' : 'text-slate-500'}`}>
+                {isApplyBrechaActive
+                  ? brechaAffectedCount > 0
+                    ? `Brecha aplicada a ${brechaAffectedCount} ${brechaAffectedCount === 1 ? 'artículo' : 'artículos'} sin brecha (los que ya tienen no se duplican)`
+                    : 'Activo · Ningún artículo del carrito requería brecha adicional'
+                  : bregaGlobalPct > 0
+                    ? `Aplica brecha (${bregaGlobalPct}% global o de categoría) a artículos sin brecha`
+                    : 'Aplica brecha de categoría a artículos sin brecha (global en 0%)'}
+              </p>
+            </div>
+            <span
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                isApplyBrechaActive ? 'bg-sky-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                  isApplyBrechaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+          </button>
+        </div>
+      );
+    }
+
     if (!showExcludeIvaToggle) return null;
-    const disabledByFiscal = serieIsFiscal;
     return (
       <div className={compact ? 'px-3 pt-2' : 'px-3 pt-2.5'}>
         <button
           type="button"
           role="switch"
           aria-checked={isExcludeIvaActive}
-          disabled={disabledByFiscal}
           onClick={() => {
-            if (disabledByFiscal) return;
             setExcludeIva(prev => !prev);
+            setApplyBrecha(false);
             setEditingPriceItemId(null);
           }}
           title={
-            disabledByFiscal
-              ? 'Solo disponible en cajas no fiscales (Notas de Entrega)'
-              : isExcludeIvaActive
-                ? 'Haz clic para volver a los precios con IVA'
-                : 'Quita el IVA a todos los artículos del carrito antes de facturar'
+            isExcludeIvaActive
+              ? 'Haz clic para volver a los precios con IVA'
+              : 'Quita el IVA a todos los artículos del carrito antes de facturar'
           }
           className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-all ${
-            disabledByFiscal
-              ? 'bg-slate-800/40 border-slate-700/50 text-slate-500 cursor-not-allowed opacity-70'
-              : isExcludeIvaActive
-                ? 'bg-amber-500/15 border-amber-500/50 text-amber-200 shadow-sm shadow-amber-500/10'
-                : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-amber-500/40 hover:bg-slate-800'
+            isExcludeIvaActive
+              ? 'bg-amber-500/15 border-amber-500/50 text-amber-200 shadow-sm shadow-amber-500/10'
+              : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-amber-500/40 hover:bg-slate-800'
           }`}
         >
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
-              {disabledByFiscal && <Lock size={12} className="shrink-0 text-slate-500" />}
               <span>{isExcludeIvaActive ? 'Sin IVA activo' : 'Quitar IVA'}</span>
             </div>
-            <p className={`text-[10px] leading-tight mt-0.5 ${disabledByFiscal ? 'text-slate-500' : isExcludeIvaActive ? 'text-amber-300/80' : 'text-slate-500'}`}>
-              {disabledByFiscal
-                ? 'Solo disponible en cajas no fiscales (Notas de Entrega)'
-                : isExcludeIvaActive
-                  ? 'Precios netos sin IVA · Factura exenta ($0,00 IVA)'
-                  : 'Descuenta el IVA a todos los artículos del carrito'}
+            <p className={`text-[10px] leading-tight mt-0.5 ${isExcludeIvaActive ? 'text-amber-300/80' : 'text-slate-500'}`}>
+              {isExcludeIvaActive
+                ? 'Precios netos sin IVA · Factura exenta ($0,00 IVA)'
+                : 'Descuenta el IVA a todos los artículos del carrito'}
             </p>
           </div>
           <span
             className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              disabledByFiscal
-                ? 'bg-slate-700'
-                : isExcludeIvaActive
-                  ? 'bg-amber-500'
-                  : 'bg-slate-600'
+              isExcludeIvaActive ? 'bg-amber-500' : 'bg-slate-600'
             }`}
           >
             <span
@@ -1996,6 +2190,7 @@ export default function POSPage() {
         sellerId: selectedSellerId || undefined,
         intendedPaymentMethodId: intendedMethod?.id || undefined,
         excludeIva: isExcludeIvaActive,
+        applyBrecha: isApplyBrechaActive,
         items: buildInvoiceItemsPayload(cart),
       };
 
@@ -2054,11 +2249,13 @@ export default function POSPage() {
           customerId: customerId || undefined,
           sellerId: selectedSellerId || undefined,
           excludeIva: isExcludeIvaActive || undefined,
+          applyBrecha: isApplyBrechaActive || undefined,
           items: cart.map(i => ({
             productId: i.productId,
             quantity: i.quantity,
             unitPrice: i.unitPrice,
             discountPct: i.discountPct || 0,
+            priceOverridden: !!i.priceOverridden,
           })),
         }),
       });
@@ -2095,6 +2292,7 @@ export default function POSPage() {
         cashRegisterId: selectedCashRegister?.id || undefined,
         sellerId: selectedSellerId || undefined,
         excludeIva: isExcludeIvaActive,
+        applyBrecha: isApplyBrechaActive,
         items: buildInvoiceItemsPayload(cart),
       }),
     });
@@ -2136,6 +2334,7 @@ export default function POSPage() {
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
             excludeIva: isExcludeIvaActive,
+            applyBrecha: isApplyBrechaActive,
             items: buildInvoiceItemsPayload(cart),
           }),
         });
@@ -2335,6 +2534,7 @@ export default function POSPage() {
             cashRegisterId: selectedCashRegister?.id || undefined,
             sellerId: selectedSellerId || undefined,
             excludeIva: isExcludeIvaActive,
+            applyBrecha: isApplyBrechaActive,
             items: buildInvoiceItemsPayload(cart),
           }),
         });
@@ -2543,6 +2743,7 @@ export default function POSPage() {
       }
       const fullInvoice = await res.json();
       const wasExcludeIva = !!fullInvoice.excludeIva;
+      const wasApplyBrecha = !!fullInvoice.applyBrecha;
       const loadedItems: CartItem[] = (fullInvoice.items || []).map((item: any, idx: number) => {
         const catalogIvaType = item.productIvaType || item.ivaType || 'GENERAL';
         const storedIvaRate = IVA_RATES[item.ivaType] || 0;
@@ -2569,12 +2770,19 @@ export default function POSPage() {
           name: item.productName,
           unitPrice: priceWithIva,
           originalPrice,
+          priceMayor: item.priceMayor ?? undefined,
+          bregaApplies: item.productBregaApplies !== undefined ? !!item.productBregaApplies : undefined,
+          costUsd: item.productCostUsd ?? undefined,
+          gananciaPct: item.productGananciaPct ?? undefined,
+          gananciaMayorPct: item.productGananciaMayorPct ?? undefined,
+          manualPrice: item.productManualPrice ?? undefined,
           quantity: item.quantity,
           ivaType: catalogIvaType,
           stock: 999,
           priceOverridden: isReward ? false : (item.priceOverridden || false),
           discountPct: item.discountPct || 0,
-          categoryId: item.categoryId ?? null,
+          isService: item.productIsService ?? false,
+          categoryId: item.productCategoryId ?? item.categoryId ?? null,
           brandId: item.brandId ?? null,
           comboId: item.comboId ?? null,
           comboName: item.comboName ?? null,
@@ -2587,6 +2795,12 @@ export default function POSPage() {
         setMessage({ type: 'error', text: 'Esta pre-factura estaba marcada "Sin IVA", pero la caja actual es fiscal. Se restauró con IVA.' });
       } else {
         setExcludeIva(wasExcludeIva);
+      }
+      if (wasApplyBrecha && selectedCashRegister && !selectedCashRegister.serie?.isFiscal) {
+        setApplyBrecha(false);
+        setMessage({ type: 'error', text: 'Esta pre-factura estaba marcada "Agregar brecha", pero la caja actual no es fiscal. Se restauró sin brecha adicional.' });
+      } else {
+        setApplyBrecha(wasApplyBrecha);
       }
       const nextIsGroup = !!fullInvoice.customer?.isGroupCompany;
       if (fullInvoice.customer) {
@@ -3124,6 +3338,8 @@ export default function POSPage() {
               const isTrigger = item.comboRole === 'TRIGGER';
               const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
               const strippedIva = isExcludeIvaActive && (IVA_RATES[item.ivaType] || 0) > 0;
+              const brechaInfo = getItemBrechaInfo(item);
+              const addedBrecha = isApplyBrechaActive && brechaInfo.appliedExtraBregaPct > 0;
               return (
                 <div
                   key={item.lineKey}
@@ -3147,15 +3363,22 @@ export default function POSPage() {
                       <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
                         {strippedIva && item.unitPrice > unitShown + 0.001 ? (
                           <span className="line-through text-slate-500">${item.unitPrice.toFixed(2)}</span>
+                        ) : addedBrecha && unitShown > item.unitPrice + 0.001 ? (
+                          <span className="line-through text-slate-500">${item.unitPrice.toFixed(2)}</span>
                         ) : isReward && origPrice > unitShown + 0.001 ? (
                           <span className="line-through text-slate-500">${origPrice.toFixed(2)}</span>
                         ) : null}
-                        <span className={strippedIva ? 'text-amber-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : ''}>
+                        <span className={strippedIva ? 'text-amber-300 font-semibold' : addedBrecha ? 'text-sky-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : ''}>
                           ${unitShown.toFixed(2)}
                         </span>
                         {strippedIva && (
                           <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
                             Sin IVA
+                          </span>
+                        )}
+                        {addedBrecha && (
+                          <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                            Brecha +{brechaInfo.appliedExtraBregaPct}%
                           </span>
                         )}
                         {exchangeRate > 0 && <> · Bs {fmtBs(unitShown * exchangeRate)}</>} c/u
@@ -3290,6 +3513,9 @@ export default function POSPage() {
               En esta factura ({cart.length})
               {isExcludeIvaActive && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/35">Sin IVA</span>
+              )}
+              {isApplyBrechaActive && (
+                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/35">Brecha</span>
               )}
             </span>
             <span className="flex items-center gap-1.5 text-xs text-slate-400">
@@ -3454,6 +3680,11 @@ export default function POSPage() {
                   {isExcludeIvaActive && (
                     <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
                       Sin IVA
+                    </span>
+                  )}
+                  {isApplyBrechaActive && (
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                      Brecha activa
                     </span>
                   )}
                 </h2>
@@ -3839,6 +4070,11 @@ export default function POSPage() {
                     {isExcludeIvaActive && (
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
                         Sin IVA
+                      </span>
+                    )}
+                    {isApplyBrechaActive && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                        Brecha activa
                       </span>
                     )}
                   </h2>
@@ -4993,6 +5229,8 @@ export default function POSPage() {
               const origPrice = item.comboOriginalPriceUsd ?? item.originalPrice;
               const unitShown = getDisplayUnitPrice(item);
               const strippedIva = isExcludeIvaActive && (IVA_RATES[item.ivaType] || 0) > 0;
+              const brechaInfo = getItemBrechaInfo(item);
+              const addedBrecha = isApplyBrechaActive && brechaInfo.appliedExtraBregaPct > 0;
               const lineTotalShown = unitShown * item.quantity * (1 - (item.discountPct || 0) / 100);
               const totalProdQty = productQtyMap.get(item.productId) ?? item.quantity;
               return (
@@ -5048,10 +5286,12 @@ export default function POSPage() {
                       <span className="inline-flex items-center gap-1.5">
                         {strippedIva && item.unitPrice > unitShown + 0.001 ? (
                           <span className="text-[11px] text-slate-500 line-through">${item.unitPrice.toFixed(2)}</span>
+                        ) : addedBrecha && unitShown > item.unitPrice + 0.001 ? (
+                          <span className="text-[11px] text-slate-500 line-through">${item.unitPrice.toFixed(2)}</span>
                         ) : isReward && origPrice > unitShown + 0.001 ? (
                           <span className="text-[11px] text-slate-500 line-through">${origPrice.toFixed(2)}</span>
                         ) : null}
-                        <span className={`text-xs ${strippedIva ? 'text-amber-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : 'text-green-400'}`}>
+                        <span className={`text-xs ${strippedIva ? 'text-amber-300 font-semibold' : addedBrecha ? 'text-sky-300 font-semibold' : isReward ? 'text-emerald-400 font-semibold' : 'text-green-400'}`}>
                           ${unitShown.toFixed(2)}
                         </span>
                       </span>
@@ -5070,7 +5310,7 @@ export default function POSPage() {
                         <button
                           onClick={() => { setEditingPriceItemId(item.lineKey); setEditingPriceValue(unitShown.toFixed(2)); }}
                           className="text-slate-600 hover:text-slate-400"
-                          title={isExcludeIvaActive ? 'Modificar precio sin IVA' : 'Modificar precio'}
+                          title={isExcludeIvaActive ? 'Modificar precio sin IVA' : isApplyBrechaActive ? 'Modificar precio con brecha' : 'Modificar precio'}
                         >
                           <MoreHorizontal size={14} />
                         </button>
@@ -5078,6 +5318,9 @@ export default function POSPage() {
                     )}
                     {item.priceOverridden && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/20">Precio modificado</span>
+                    )}
+                    {addedBrecha && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-medium">Brecha +{brechaInfo.appliedExtraBregaPct}%</span>
                     )}
                     {strippedIva ? (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-medium">Sin IVA</span>

@@ -33,7 +33,13 @@ export interface PosRewardProduct {
   supplierRef: string | null;
   name: string;
   priceDetal: number;
+  priceMayor: number;
   ivaType: IvaType;
+  bregaApplies: boolean;
+  costUsd: number;
+  gananciaPct: number;
+  gananciaMayorPct: number;
+  manualPrice: boolean;
   categoryId: string | null;
   brandId: string | null;
   isService: boolean;
@@ -525,7 +531,13 @@ export class CombosService {
               supplierRef: true,
               name: true,
               priceDetal: true,
+              priceMayor: true,
               ivaType: true,
+              bregaApplies: true,
+              costUsd: true,
+              gananciaPct: true,
+              gananciaMayorPct: true,
+              manualPrice: true,
               categoryId: true,
               brandId: true,
               isService: true,
@@ -576,7 +588,13 @@ export class CombosService {
         supplierRef: p.supplierRef ?? null,
         name: p.name,
         priceDetal: p.priceDetal,
+        priceMayor: p.priceMayor,
         ivaType: p.ivaType,
+        bregaApplies: p.bregaApplies,
+        costUsd: p.costUsd,
+        gananciaPct: p.gananciaPct,
+        gananciaMayorPct: p.gananciaMayorPct,
+        manualPrice: p.manualPrice,
         categoryId: p.categoryId,
         brandId: p.brandId,
         isService: p.isService,

@@ -9,7 +9,12 @@ import { writeCashLedger } from '../../common/cash-ledger';
 import { recordPaymentToBank, removeBankMovements } from '../../common/bank-ledger';
 import { syncExhibitionAfterSale } from '../../common/exhibition-sync';
 import { PrismaService } from '../../prisma/prisma.service';
-import { resolveBregaPct, effectiveCost, computeInvoiceLineTotals } from '../../common/pricing';
+import {
+  resolveBregaPct,
+  effectiveCost,
+  computeInvoiceLineTotals,
+  computePriceWithForcedBrega,
+} from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { CreateInvoiceDto, CreateInvoiceItemDto } from './dto/create-invoice.dto';
 import { PayInvoiceDto } from './dto/pay-invoice.dto';
@@ -78,6 +83,75 @@ export class InvoicesService {
         'No se puede aplicar "Quitar IVA" en una caja fiscal. Desmarca "Quitar IVA" o usa una caja no fiscal (Nota de Entrega).',
       );
     }
+  }
+
+  /**
+   * Valida si el usuario/empresa/caja pueden aplicar la opción "Agregar brecha" desde el POS.
+   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN,
+   * mutuamente excluyente con excludeIva, y únicamente cajas FISCALES.
+   */
+  private assertCanApplyBrecha(
+    config: { allowPosExcludeIva?: boolean | null } | null,
+    user: { role: UserRole },
+    serie: { isFiscal?: boolean | null } | null | undefined,
+    excludeIva: boolean,
+  ) {
+    if (!config?.allowPosExcludeIva) {
+      throw new BadRequestException(
+        'La opción "Agregar brecha" en el POS no está habilitada para esta empresa.',
+      );
+    }
+    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+      throw new ForbiddenException(
+        'Solo cajeros, supervisores o administradores pueden agregar brecha en el POS.',
+      );
+    }
+    if (excludeIva) {
+      throw new BadRequestException(
+        'No se pueden activar "Quitar IVA" y "Agregar brecha" al mismo tiempo.',
+      );
+    }
+    if (!serie?.isFiscal) {
+      throw new BadRequestException(
+        'No se puede aplicar "Agregar brecha" en una caja no fiscal. Usa una caja fiscal o desactiva "Agregar brecha".',
+      );
+    }
+  }
+
+  /**
+   * Cuando `applyBrecha` está activo en caja fiscal, ajusta los precios de catálogo de los artículos
+   * que NO tienen brecha (`bregaApplies === false`) y que no fueron editados manualmente (`!priceOverridden`).
+   * Los artículos que ya tienen brecha y los servicios conservan su precio intacto.
+   */
+  private applyForcedBregaToDtoItems(
+    dtoItems: CreateInvoiceItemDto[],
+    productMap: Map<string, any>,
+    catBregaMap: Map<string, number>,
+    bregaGlobalPct: number,
+  ): CreateInvoiceItemDto[] {
+    return dtoItems.map((item) => {
+      if (item.priceOverridden) return item;
+      const product = productMap.get(item.productId);
+      if (!product || product.bregaApplies || product.isService) return item;
+      const basePrice = item.unitPrice ?? product.priceDetal;
+      const isMayorPrice =
+        Math.abs(basePrice - product.priceMayor) < 0.005 &&
+        Math.abs(product.priceMayor - product.priceDetal) >= 0.005;
+      const forced = computePriceWithForcedBrega({
+        basePrice,
+        costUsd: product.costUsd,
+        gananciaPct: product.gananciaPct,
+        gananciaMayorPct: product.gananciaMayorPct,
+        priceType: isMayorPrice ? 'MAYOR' : 'DETAL',
+        ivaType: product.ivaType,
+        manualPrice: product.manualPrice,
+        isService: product.isService,
+        bregaApplies: product.bregaApplies,
+        categoryBregaPct: product.categoryId ? (catBregaMap.get(product.categoryId) ?? 0) : 0,
+        bregaGlobalPct,
+      });
+      return { ...item, unitPrice: forced.priceWithBrega };
+    });
   }
 
   private async resolveInvoiceItemsWithCombos(
@@ -362,13 +436,24 @@ export class InvoicesService {
     const products = productIds.length > 0
       ? await this.prisma.product.findMany({
           where: { id: { in: productIds } },
-          select: { id: true, code: true, supplierRef: true, priceDetal: true, ivaType: true },
+          select: {
+            id: true,
+            code: true,
+            supplierRef: true,
+            priceDetal: true,
+            priceMayor: true,
+            ivaType: true,
+            bregaApplies: true,
+            costUsd: true,
+            gananciaPct: true,
+            gananciaMayorPct: true,
+            manualPrice: true,
+            isService: true,
+            categoryId: true,
+          },
         })
       : [];
-    const codeMap = new Map(products.map(p => [p.id, p.code]));
-    const refMap = new Map(products.map(p => [p.id, p.supplierRef]));
-    const priceMap = new Map(products.map(p => [p.id, p.priceDetal]));
-    const ivaTypeMap = new Map(products.map(p => [p.id, p.ivaType]));
+    const prodById = new Map(products.map(p => [p.id, p]));
 
     // Caja de cada pago: el pago NO guarda cashSessionId, pero el libro mayor de caja
     // (CashLedgerEntry) si — al cobrar se escribio una fila SALE_PAYMENT por metodo con la
@@ -397,13 +482,24 @@ export class InvoicesService {
         ...p,
         cashRegister: (p.methodId && regByMethod.get(p.methodId)) || fallbackReg || null,
       })),
-      items: invoice.items.map(item => ({
-        ...item,
-        productCode: codeMap.get(item.productId) || null,
-        supplierRef: refMap.get(item.productId) || null,
-        priceDetal: priceMap.get(item.productId) ?? null,
-        productIvaType: ivaTypeMap.get(item.productId) ?? item.ivaType,
-      })),
+      items: invoice.items.map(item => {
+        const prod = prodById.get(item.productId);
+        return {
+          ...item,
+          productCode: prod?.code || null,
+          supplierRef: prod?.supplierRef || null,
+          priceDetal: prod?.priceDetal ?? null,
+          priceMayor: prod?.priceMayor ?? null,
+          productIvaType: prod?.ivaType ?? item.ivaType,
+          productBregaApplies: prod?.bregaApplies ?? true,
+          productCostUsd: prod?.costUsd ?? 0,
+          productGananciaPct: prod?.gananciaPct ?? 0,
+          productGananciaMayorPct: prod?.gananciaMayorPct ?? 0,
+          productManualPrice: prod?.manualPrice ?? false,
+          productIsService: prod?.isService ?? false,
+          productCategoryId: prod?.categoryId ?? null,
+        };
+      }),
       receivables: invoice.receivables.map(r => ({
         ...r,
         balanceUsd: r.amountUsd - r.paidAmountUsd,
@@ -487,12 +583,18 @@ export class InvoicesService {
     }
 
     const excludeIva = !!dto.excludeIva;
-    if (excludeIva) {
+    const applyBrecha = !!dto.applyBrecha;
+    if (excludeIva || applyBrecha) {
       const registerSerie = await this.prisma.serie.findUnique({
         where: { cashRegisterId },
         select: { isFiscal: true, isVatExempt: true },
       });
-      this.assertCanExcludeIva(config, user, registerSerie);
+      if (excludeIva) {
+        this.assertCanExcludeIva(config, user, registerSerie);
+      }
+      if (applyBrecha) {
+        this.assertCanApplyBrecha(config, user, registerSerie, excludeIva);
+      }
     }
 
     // Fetch products and calculate totals
@@ -510,8 +612,12 @@ export class InvoicesService {
       if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
     }
 
+    const itemsForCombos = applyBrecha
+      ? this.applyForcedBregaToDtoItems(dto.items, productMap, catBregaMap, bregaGlobalPct)
+      : dto.items;
+
     const resolvedItems = await this.resolveInvoiceItemsWithCombos(
-      dto.items,
+      itemsForCombos,
       productMap,
       config,
       customerId,
@@ -552,9 +658,9 @@ export class InvoicesService {
         serieIsVatExempt: false,
       });
 
-      // costUsd guardado en la factura = costo efectivo (con brecha si aplica). Clave para el margen.
+      // costUsd guardado en la factura = costo efectivo (con brecha si aplica o si fue forzada en caja fiscal). Clave para el margen.
       const bregaPct = resolveBregaPct({
-        bregaApplies: product.bregaApplies,
+        bregaApplies: product.bregaApplies || (applyBrecha && !product.isService),
         categoryBregaPct: product.categoryId ? (catBregaMap.get(product.categoryId) ?? 0) : 0,
         bregaGlobalPct,
       });
@@ -610,6 +716,7 @@ export class InvoicesService {
         customerId,
         status: 'PENDING',
         excludeIva,
+        applyBrecha,
         subtotalUsd: Math.round(subtotalUsd * 100) / 100,
         ivaUsd: Math.round(totalIva * 100) / 100,
         totalUsd: Math.round(totalUsd * 100) / 100,
@@ -1027,10 +1134,13 @@ export class InvoicesService {
       throw new BadRequestException('La serie de la caja del cajero está desactivada');
     }
 
-    // Blindaje: una factura marcada "Quitar IVA" desde el POS nunca puede cobrarse en una caja fiscal
-    // ni cuando la empresa desactivó la función.
+    // Blindaje: una factura marcada "Quitar IVA" desde el POS nunca puede cobrarse en una caja fiscal,
+    // y una marcada "Agregar brecha" nunca puede cobrarse en una caja no fiscal ni si se desactivó la función.
     if (invoice.excludeIva) {
       this.assertCanExcludeIva(config, user, paymentSerie);
+    }
+    if (invoice.applyBrecha) {
+      this.assertCanApplyBrecha(config, user, paymentSerie, invoice.excludeIva);
     }
 
     // If payment serie is VAT exempt, calculate effective totals without IVA
@@ -1745,17 +1855,28 @@ export class InvoicesService {
       },
     });
 
-    // Enrich items with product's current priceDetal, code, supplierRef and catalog ivaType so the POS can
-    // reconstruct the correct price, display supplierRef and revert "Sin IVA" regardless of stored EXEMPT items
+    // Enrich items with product's current priceDetal, priceMayor, code, supplierRef, catalog ivaType and brecha
+    // metadata so the POS can reconstruct/revert both "Sin IVA" and "Agregar brecha" cleanly.
     const productIds = invoice.items.map((i) => i.productId);
     const products = await this.prisma.product.findMany({
       where: { id: { in: productIds } },
-      select: { id: true, code: true, supplierRef: true, priceDetal: true, ivaType: true },
+      select: {
+        id: true,
+        code: true,
+        supplierRef: true,
+        priceDetal: true,
+        priceMayor: true,
+        ivaType: true,
+        bregaApplies: true,
+        costUsd: true,
+        gananciaPct: true,
+        gananciaMayorPct: true,
+        manualPrice: true,
+        isService: true,
+        categoryId: true,
+      },
     });
-    const codeMap = new Map(products.map((p) => [p.id, p.code]));
-    const refMap = new Map(products.map((p) => [p.id, p.supplierRef]));
-    const priceMap = new Map(products.map((p) => [p.id, p.priceDetal]));
-    const ivaTypeMap = new Map(products.map((p) => [p.id, p.ivaType]));
+    const prodById = new Map(products.map((p) => [p.id, p]));
 
     // Si la factura proviene de un pedido de la tienda online, adjuntar sus datos para el
     // banner del cajero (Ref. Pago Movil + captura del comprobante).
@@ -1767,13 +1888,24 @@ export class InvoicesService {
     return {
       ...invoice,
       onlineOrder: onlineOrder ?? null,
-      items: invoice.items.map((item) => ({
-        ...item,
-        productCode: codeMap.get(item.productId) || null,
-        supplierRef: refMap.get(item.productId) || null,
-        priceDetal: priceMap.get(item.productId) ?? null,
-        productIvaType: ivaTypeMap.get(item.productId) ?? item.ivaType,
-      })),
+      items: invoice.items.map((item) => {
+        const prod = prodById.get(item.productId);
+        return {
+          ...item,
+          productCode: prod?.code || null,
+          supplierRef: prod?.supplierRef || null,
+          priceDetal: prod?.priceDetal ?? null,
+          priceMayor: prod?.priceMayor ?? null,
+          productIvaType: prod?.ivaType ?? item.ivaType,
+          productBregaApplies: prod?.bregaApplies ?? true,
+          productCostUsd: prod?.costUsd ?? 0,
+          productGananciaPct: prod?.gananciaPct ?? 0,
+          productGananciaMayorPct: prod?.gananciaMayorPct ?? 0,
+          productManualPrice: prod?.manualPrice ?? false,
+          productIsService: prod?.isService ?? false,
+          productCategoryId: prod?.categoryId ?? null,
+        };
+      }),
     };
   }
 
@@ -1831,8 +1963,13 @@ export class InvoicesService {
 
     const nextExcludeIva =
       dto.excludeIva !== undefined ? !!dto.excludeIva : invoice.excludeIva;
+    const nextApplyBrecha =
+      dto.applyBrecha !== undefined ? !!dto.applyBrecha : invoice.applyBrecha;
     if (nextExcludeIva) {
       this.assertCanExcludeIva(config, user, invoiceSerie);
+    }
+    if (nextApplyBrecha) {
+      this.assertCanApplyBrecha(config, user, invoiceSerie, nextExcludeIva);
     }
 
     // Fetch products and calculate totals
@@ -1849,8 +1986,12 @@ export class InvoicesService {
       if (product.saleBlocked) throw new BadRequestException(`El producto "${product.name}" esta bloqueado para la venta`);
     }
 
+    const itemsForCombos = nextApplyBrecha
+      ? this.applyForcedBregaToDtoItems(dto.items, productMap, catBregaMap, bregaGlobalPct)
+      : dto.items;
+
     const resolvedItems = await this.resolveInvoiceItemsWithCombos(
-      dto.items,
+      itemsForCombos,
       productMap,
       config,
       customerId,
@@ -1890,7 +2031,7 @@ export class InvoicesService {
       });
 
       const bregaPct = resolveBregaPct({
-        bregaApplies: product.bregaApplies,
+        bregaApplies: product.bregaApplies || (nextApplyBrecha && !product.isService),
         categoryBregaPct: product.categoryId ? (catBregaMap.get(product.categoryId) ?? 0) : 0,
         bregaGlobalPct,
       });
@@ -1962,6 +2103,7 @@ export class InvoicesService {
           cashRegisterId: effectiveCashRegisterId,
           sellerId: dto.sellerId || invoice.sellerId,
           excludeIva: nextExcludeIva,
+          applyBrecha: nextApplyBrecha,
           subtotalUsd: Math.round(subtotalUsd * 100) / 100,
           ivaUsd: Math.round(totalIva * 100) / 100,
           totalUsd: Math.round(totalUsd * 100) / 100,

@@ -21,6 +21,11 @@ export class QuotationItemDto {
   @IsOptional()
   @IsNumber()
   discountPct?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  priceOverridden?: boolean;
 }
 
 export class CreateQuotationDto {
@@ -43,6 +48,11 @@ export class CreateQuotationDto {
   @IsOptional()
   @IsBoolean()
   excludeIva?: boolean;
+
+  @ApiProperty({ required: false, description: 'Agregar brecha a articulos sin brecha (opt-in por empresa)' })
+  @IsOptional()
+  @IsBoolean()
+  applyBrecha?: boolean;
 
   @ApiProperty({ type: [QuotationItemDto] })
   @IsArray()

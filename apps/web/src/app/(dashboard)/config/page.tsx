@@ -1222,8 +1222,8 @@ export default function ConfigPage() {
                   className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
                 />
                 <div>
-                  <span className="text-sm text-white">Permitir quitar IVA en el POS (solo cajas no fiscales)</span>
-                  <p className="text-xs text-slate-500">Habilita un interruptor en el POS (solo para cajeros, supervisores y administradores en cajas no fiscales / Notas de Entrega) para quitar el IVA a los artículos antes de facturar</p>
+                  <span className="text-sm text-white">Permitir quitar IVA (cajas no fiscales) y agregar brecha (cajas fiscales) en el POS</span>
+                  <p className="text-xs text-slate-500">Habilita un interruptor en el POS (solo para cajeros, supervisores y administradores): en cajas no fiscales permite quitar el IVA y en cajas fiscales permite agregar brecha a los artículos que no la tienen</p>
                 </div>
               </label>
               <label className="flex items-center gap-3 cursor-pointer">

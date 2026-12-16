@@ -33,7 +33,80 @@ export function netToInternalPriceWithIva(netPrice: number, ivaType: string): nu
   return Number((netPrice * (1 + rate)).toFixed(6));
 }
 
-/** Roles autorizados para usar "Quitar IVA" en el POS cuando la empresa lo habilita. */
+/** Roles autorizados para usar "Quitar IVA" y "Agregar brecha" en el POS cuando la empresa lo habilita. */
 export function canRoleExcludeIva(role: string): boolean {
   return role === 'ADMIN' || role === 'SUPERVISOR' || role === 'CASHIER';
+}
+
+export interface CategoryBregaNode {
+  id: string;
+  parentId?: string | null;
+  bregaPct?: number | null;
+}
+
+/**
+ * Construye un mapa categoryId -> bregaPct de la categoría RAÍZ (espejo de buildCategoryBregaMap en backend).
+ */
+export function buildCategoryBregaLookup(categories: CategoryBregaNode[]): Map<string, number> {
+  const byId = new Map<string, CategoryBregaNode>();
+  for (const c of categories) byId.set(c.id, c);
+
+  const map = new Map<string, number>();
+  for (const c of categories) {
+    let cur: CategoryBregaNode | undefined = c;
+    const seen = new Set<string>();
+    while (cur && cur.parentId && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      cur = byId.get(cur.parentId);
+    }
+    map.set(c.id, Number(cur?.bregaPct || 0));
+  }
+  return map;
+}
+
+export interface PosForcedBregaInput {
+  basePrice: number;
+  costUsd?: number;
+  gananciaPct?: number;
+  gananciaMayorPct?: number;
+  priceType?: 'DETAL' | 'MAYOR';
+  ivaType: string;
+  manualPrice?: boolean;
+  isService?: boolean;
+  bregaApplies?: boolean;
+  categoryBregaPct?: number;
+  bregaGlobalPct: number;
+}
+
+/**
+ * Calcula el precio con brecha forzada en el POS (espejo exacto de computePriceWithForcedBrega en pricing.ts).
+ * - Si ya tiene brecha (`bregaApplies !== false`) o es servicio (`isService === true`): devuelve `basePrice` intacto.
+ * - Si no tiene brecha (`bregaApplies === false`): aplica la brecha de categoría raíz (> 0) o la global.
+ */
+export function computePosForcedBregaPrice(args: PosForcedBregaInput): {
+  priceWithBrega: number;
+  appliedExtraBregaPct: number;
+} {
+  if (args.isService || args.bregaApplies !== false) {
+    return { priceWithBrega: round2(args.basePrice), appliedExtraBregaPct: 0 };
+  }
+
+  const forcedBregaPct =
+    (args.categoryBregaPct || 0) > 0 ? Number(args.categoryBregaPct) : Number(args.bregaGlobalPct || 0);
+  if (forcedBregaPct <= 0) {
+    return { priceWithBrega: round2(args.basePrice), appliedExtraBregaPct: 0 };
+  }
+
+  const costUsd = Number(args.costUsd || 0);
+  if (!args.manualPrice && costUsd > 0) {
+    const ivaMult = 1 + (POS_IVA_RATES[args.ivaType] || 0);
+    const gainPct = args.priceType === 'MAYOR' ? Number(args.gananciaMayorPct || 0) : Number(args.gananciaPct || 0);
+    const priceWithBrega = round2(costUsd * (1 + forcedBregaPct / 100) * (1 + gainPct / 100) * ivaMult);
+    return { priceWithBrega, appliedExtraBregaPct: forcedBregaPct };
+  }
+
+  return {
+    priceWithBrega: round2(args.basePrice * (1 + forcedBregaPct / 100)),
+    appliedExtraBregaPct: forcedBregaPct,
+  };
 }

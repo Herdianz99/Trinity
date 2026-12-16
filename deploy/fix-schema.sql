@@ -3622,3 +3622,6 @@ ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "minGananciaAlertPct" DOUBL
 -- Opcion "Quitar IVA" en el POS (opt-in por empresa, solo cajas no fiscales)
 ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "allowPosExcludeIva" BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "excludeIva" BOOLEAN NOT NULL DEFAULT false;
+
+-- Opcion "Agregar brecha" en el POS (mismo opt-in allowPosExcludeIva, solo cajas fiscales)
+ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "applyBrecha" BOOLEAN NOT NULL DEFAULT false;

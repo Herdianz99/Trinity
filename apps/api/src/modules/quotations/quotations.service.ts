@@ -5,7 +5,12 @@ import {
   ForbiddenException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
-import { resolveBregaPct, effectiveCost, stripIvaUnitPrice } from '../../common/pricing';
+import {
+  resolveBregaPct,
+  effectiveCost,
+  stripIvaUnitPrice,
+  computePriceWithForcedBrega,
+} from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import { CreateQuotationDto } from './dto/create-quotation.dto';
 import { UserRole } from '@prisma/client';
@@ -102,18 +107,31 @@ export class QuotationsService {
     const productMap = new Map(products.map((p) => [p.id, p]));
 
     const excludeIva = !!dto.excludeIva;
-    if (excludeIva) {
+    const applyBrecha = !!dto.applyBrecha;
+    if (excludeIva && applyBrecha) {
+      throw new BadRequestException(
+        'No se pueden activar "Quitar IVA" y "Agregar brecha" al mismo tiempo.',
+      );
+    }
+    if (excludeIva || applyBrecha) {
       if (!config?.allowPosExcludeIva) {
         throw new BadRequestException(
-          'La opción "Quitar IVA" no está habilitada para esta empresa.',
+          applyBrecha
+            ? 'La opción "Agregar brecha" no está habilitada para esta empresa.'
+            : 'La opción "Quitar IVA" no está habilitada para esta empresa.',
         );
       }
       if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
         throw new ForbiddenException(
-          'Solo cajeros, supervisores o administradores pueden quitar el IVA.',
+          applyBrecha
+            ? 'Solo cajeros, supervisores o administradores pueden agregar brecha.'
+            : 'Solo cajeros, supervisores o administradores pueden quitar el IVA.',
         );
       }
     }
+
+    const bregaGlobalPct = config?.bregaGlobalPct || 0;
+    const catBregaMap = applyBrecha ? await buildCategoryBregaMap(this.prisma) : new Map<string, number>();
 
     let subtotalUsd = 0;
     const ivaBreakdown: Record<string, number> = {};
@@ -124,7 +142,26 @@ export class QuotationsService {
       if (!product) throw new BadRequestException(`Producto ${item.productId} no encontrado`);
 
       // priceDetal includes IVA — extract base price
-      const priceWithIva = item.unitPrice ?? product.priceDetal;
+      let priceWithIva = item.unitPrice ?? product.priceDetal;
+      if (applyBrecha && !item.priceOverridden) {
+        const isMayorPrice =
+          Math.abs(priceWithIva - product.priceMayor) < 0.005 &&
+          Math.abs(product.priceMayor - product.priceDetal) >= 0.005;
+        const forced = computePriceWithForcedBrega({
+          basePrice: priceWithIva,
+          costUsd: product.costUsd,
+          gananciaPct: product.gananciaPct,
+          gananciaMayorPct: product.gananciaMayorPct,
+          priceType: isMayorPrice ? 'MAYOR' : 'DETAL',
+          ivaType: product.ivaType,
+          manualPrice: product.manualPrice,
+          isService: product.isService,
+          bregaApplies: product.bregaApplies,
+          categoryBregaPct: product.categoryId ? (catBregaMap.get(product.categoryId) ?? 0) : 0,
+          bregaGlobalPct,
+        });
+        priceWithIva = forced.priceWithBrega;
+      }
       const originalIvaRate = IVA_RATES[product.ivaType] || 0;
       const effectiveIvaType = excludeIva ? 'EXEMPT' : product.ivaType;
       const ivaRate = IVA_RATES[effectiveIvaType] || 0;
