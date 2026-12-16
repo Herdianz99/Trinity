@@ -988,7 +988,7 @@ export class PurchaseOrdersService {
       });
 
       return updatedOrder;
-    });
+    }, { maxWait: 15000, timeout: 120000 });
 
     // Hook: marcar recibido el pedido pendiente (FIFO) que coincida con cada articulo
     // de esta factura. Defensivo: si falla, la compra ya quedo procesada igual.
@@ -1093,7 +1093,7 @@ export class PurchaseOrdersService {
         });
       }
       return results;
-    });
+    }, { maxWait: 15000, timeout: 120000 });
   }
 
   async getReorderSuggestions() {
