@@ -1,4 +1,4 @@
-import { buildEngineParams, computePayrollLine, DEFAULT_PAYROLL_PARAM } from './payroll-calc';
+import { buildEngineParams, computePayrollLine, DEFAULT_PAYROLL_PARAM, type PayrollParamRecord } from './payroll-calc';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -7,12 +7,14 @@ export interface SummaryRunLineInput {
   salaryBaseUsd: number;
   daysWorked: number;
   daysRest: number;
+  sundayHolidayDays?: number;
   overtimeDayHours: number;
   overtimeNightHours: number;
   bonusUsd: number;
   manualDeductionUsd: number;
   creditDeductionBs: number;
   salaryBs: number;
+  sundayHolidayBs?: number;
   grossBs: number;
   employee: {
     code: string | null;
@@ -27,6 +29,7 @@ export interface SummaryRunInput {
   number: string | null;
   type: string;
   status: string;
+  calcVersion?: number;
   periodFrom: Date;
   periodTo: Date;
   exchangeRate: number;
@@ -35,6 +38,7 @@ export interface SummaryRunInput {
 
 export interface RunAmountBreakdown {
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -44,10 +48,12 @@ export interface SummaryRunColumn {
   number: string | null;
   type: string;
   status: string;
+  calcVersion: number;
   periodFrom: string;
   periodTo: string;
   exchangeRate: number;
   totalSalaryBs: number;
+  totalSundayHolidayBs: number;
   totalOvertimeBs: number;
   totalBs: number;
 }
@@ -60,6 +66,7 @@ export interface SummaryEmployeeRow {
   position: string;
   perRun: Record<string, RunAmountBreakdown>;
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -67,6 +74,7 @@ export interface SummaryEmployeeRow {
 export interface SummaryTotals {
   perRun: Record<string, RunAmountBreakdown>;
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -86,9 +94,15 @@ export interface PayrollRunsSummary {
 function addBreakdown(acc: Record<string, RunAmountBreakdown>, runId: string, val: RunAmountBreakdown) {
   const prev = acc[runId];
   if (!prev) {
-    acc[runId] = { salaryBs: val.salaryBs, overtimeBs: val.overtimeBs, totalBs: val.totalBs };
+    acc[runId] = {
+      salaryBs: val.salaryBs,
+      sundayHolidayBs: val.sundayHolidayBs,
+      overtimeBs: val.overtimeBs,
+      totalBs: val.totalBs,
+    };
   } else {
     prev.salaryBs = r2(prev.salaryBs + val.salaryBs);
+    prev.sundayHolidayBs = r2(prev.sundayHolidayBs + val.sundayHolidayBs);
     prev.overtimeBs = r2(prev.overtimeBs + val.overtimeBs);
     prev.totalBs = r2(prev.totalBs + val.totalBs);
   }
@@ -97,20 +111,22 @@ function addBreakdown(acc: Record<string, RunAmountBreakdown>, runId: string, va
 /**
  * Construye el reporte consolidado de corridas de nómina por empleado y departamento.
  * Usa EXACTAMENTE las mismas fórmulas que `/payroll-runs/:id/relation/pdf`:
- * - Salario  = line.salaryBs
- * - Total HE = computePayrollLine(...).overtimeBs
- * - Total    = line.grossBs (Salario + Total HE + Bonificación si hubiera)
+ * - Salario   = line.salaryBs
+ * - Dom./Fer. = line.sundayHolidayBs (solo v2; 0 en v1)
+ * - Total HE  = computePayrollLine(...).overtimeBs
+ * - Total     = line.grossBs (Salario + Dom./Fer. + Total HE + Bonificación si hubiera)
  */
 export function buildPayrollRunsSummary(
   runs: SummaryRunInput[],
-  param: typeof DEFAULT_PAYROLL_PARAM = DEFAULT_PAYROLL_PARAM,
+  param: PayrollParamRecord = DEFAULT_PAYROLL_PARAM,
 ): PayrollRunsSummary {
   const engineCache = new Map<string, ReturnType<typeof buildEngineParams>>();
-  const getEng = (type: string) => {
-    let eng = engineCache.get(type);
+  const getEng = (type: string, calcVersion: number) => {
+    const key = `${type}:${calcVersion}`;
+    let eng = engineCache.get(key);
     if (!eng) {
-      eng = buildEngineParams(type, param);
-      engineCache.set(type, eng);
+      eng = buildEngineParams(type, param, calcVersion);
+      engineCache.set(key, eng);
     }
     return eng;
   };
@@ -119,8 +135,10 @@ export function buildPayrollRunsSummary(
   const runCols: SummaryRunColumn[] = [];
 
   for (const run of runs) {
-    const eng = getEng(run.type);
+    const calcVersion = run.calcVersion ?? 1;
+    const eng = getEng(run.type, calcVersion);
     let runSalary = 0;
+    let runSundayHoliday = 0;
     let runOvertime = 0;
     let runTotal = 0;
 
@@ -130,6 +148,7 @@ export function buildPayrollRunsSummary(
           salaryBaseUsd: l.salaryBaseUsd,
           daysWorked: l.daysWorked,
           daysRest: l.daysRest,
+          sundayHolidayDays: l.sundayHolidayDays ?? 0,
           overtimeDayHours: l.overtimeDayHours,
           overtimeNightHours: l.overtimeNightHours,
           bonusUsd: l.bonusUsd,
@@ -142,11 +161,13 @@ export function buildPayrollRunsSummary(
 
       const val: RunAmountBreakdown = {
         salaryBs: r2(l.salaryBs),
+        sundayHolidayBs: r2(l.sundayHolidayBs ?? c.sundayHolidayBs),
         overtimeBs: r2(c.overtimeBs),
         totalBs: r2(l.grossBs),
       };
 
       runSalary = r2(runSalary + val.salaryBs);
+      runSundayHoliday = r2(runSundayHoliday + val.sundayHolidayBs);
       runOvertime = r2(runOvertime + val.overtimeBs);
       runTotal = r2(runTotal + val.totalBs);
 
@@ -160,6 +181,7 @@ export function buildPayrollRunsSummary(
           position: l.employee.position?.name || '',
           perRun: {},
           salaryBs: 0,
+          sundayHolidayBs: 0,
           overtimeBs: 0,
           totalBs: 0,
         };
@@ -168,6 +190,7 @@ export function buildPayrollRunsSummary(
 
       addBreakdown(row.perRun, run.id, val);
       row.salaryBs = r2(row.salaryBs + val.salaryBs);
+      row.sundayHolidayBs = r2(row.sundayHolidayBs + val.sundayHolidayBs);
       row.overtimeBs = r2(row.overtimeBs + val.overtimeBs);
       row.totalBs = r2(row.totalBs + val.totalBs);
     }
@@ -177,10 +200,12 @@ export function buildPayrollRunsSummary(
       number: run.number,
       type: run.type,
       status: run.status,
+      calcVersion,
       periodFrom: new Date(run.periodFrom).toISOString(),
       periodTo: new Date(run.periodTo).toISOString(),
       exchangeRate: run.exchangeRate,
       totalSalaryBs: runSalary,
+      totalSundayHolidayBs: runSundayHoliday,
       totalOvertimeBs: runOvertime,
       totalBs: runTotal,
     });
@@ -202,6 +227,7 @@ export function buildPayrollRunsSummary(
 
   const grandPerRun: Record<string, RunAmountBreakdown> = {};
   let grandSalary = 0;
+  let grandSundayHoliday = 0;
   let grandOvertime = 0;
   let grandTotal = 0;
 
@@ -214,11 +240,13 @@ export function buildPayrollRunsSummary(
 
     const subPerRun: Record<string, RunAmountBreakdown> = {};
     let subSalary = 0;
+    let subSundayHoliday = 0;
     let subOvertime = 0;
     let subTotal = 0;
 
     for (const emp of employees) {
       subSalary = r2(subSalary + emp.salaryBs);
+      subSundayHoliday = r2(subSundayHoliday + emp.sundayHolidayBs);
       subOvertime = r2(subOvertime + emp.overtimeBs);
       subTotal = r2(subTotal + emp.totalBs);
       for (const [runId, val] of Object.entries(emp.perRun)) {
@@ -227,6 +255,7 @@ export function buildPayrollRunsSummary(
     }
 
     grandSalary = r2(grandSalary + subSalary);
+    grandSundayHoliday = r2(grandSundayHoliday + subSundayHoliday);
     grandOvertime = r2(grandOvertime + subOvertime);
     grandTotal = r2(grandTotal + subTotal);
     for (const [runId, val] of Object.entries(subPerRun)) {
@@ -239,6 +268,7 @@ export function buildPayrollRunsSummary(
       subtotal: {
         perRun: subPerRun,
         salaryBs: subSalary,
+        sundayHolidayBs: subSundayHoliday,
         overtimeBs: subOvertime,
         totalBs: subTotal,
       },
@@ -252,6 +282,7 @@ export function buildPayrollRunsSummary(
       employeeCount: empMap.size,
       perRun: grandPerRun,
       salaryBs: grandSalary,
+      sundayHolidayBs: grandSundayHoliday,
       overtimeBs: grandOvertime,
       totalBs: grandTotal,
     },

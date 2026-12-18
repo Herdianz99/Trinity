@@ -10,6 +10,7 @@ interface PayrollRun {
   id: string;
   number: string | null;
   type: string;
+  calcVersion?: number;
   periodFrom: string;
   periodTo: string;
   exchangeRate: number;
@@ -32,6 +33,7 @@ export default function PayrollRunsPage() {
 
   const [showCreate, setShowCreate] = useState(false);
   const [type, setType] = useState('WEEKLY');
+  const [calcVersion, setCalcVersion] = useState(1);
   const [periodFrom, setPeriodFrom] = useState('');
   const [periodTo, setPeriodTo] = useState('');
   const [rate, setRate] = useState(0);
@@ -56,8 +58,12 @@ export default function PayrollRunsPage() {
     setType('WEEKLY'); setPeriodFrom(''); setPeriodTo(''); setUseCustomRate(false); setFormError('');
     setShowCreate(true);
     try {
-      const res = await fetch('/api/proxy/exchange-rate/today');
-      if (res.ok) { const d = await res.json(); setTodayRate(d.rate || 0); setRate(d.rate || 0); }
+      const [rateRes, paramRes] = await Promise.all([
+        fetch('/api/proxy/exchange-rate/today'),
+        fetch('/api/proxy/payroll-params'),
+      ]);
+      if (rateRes.ok) { const d = await rateRes.json(); setTodayRate(d.rate || 0); setRate(d.rate || 0); }
+      if (paramRes.ok) { const p = await paramRes.json(); setCalcVersion(p.calcVersion ?? 1); }
     } catch { /* empty */ }
   }
 
@@ -68,7 +74,7 @@ export default function PayrollRunsPage() {
     if (periodTo < periodFrom) { setFormError('La fecha final no puede ser anterior a la inicial'); return; }
     setCreating(true);
     try {
-      const body: any = { type, periodFrom, periodTo };
+      const body: any = { type, periodFrom, periodTo, calcVersion };
       if (useCustomRate && rate > 0) body.exchangeRate = rate;
       const res = await fetch('/api/proxy/payroll-runs', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -162,7 +168,16 @@ export default function PayrollRunsPage() {
                 <tr><td colSpan={8} className="text-center py-12 text-slate-500">No hay corridas registradas</td></tr>
               ) : runs.map((run) => (
                 <tr key={run.id} onClick={() => router.push(`/payroll/runs/${run.id}`)} className="border-t border-slate-700/30 hover:bg-slate-800/40 transition-colors cursor-pointer">
-                  <td className="px-4 py-3 text-sm text-slate-200 font-mono">{run.number}</td>
+                  <td className="px-4 py-3 text-sm text-slate-200 font-mono">
+                    <div className="flex items-center gap-1.5">
+                      <span>{run.number}</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
+                        (run.calcVersion ?? 1) >= 2
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                          : 'bg-slate-700/60 text-slate-400 border border-slate-600/40'
+                      }`}>v{run.calcVersion ?? 1}</span>
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-sm text-slate-300">{TYPE_LABEL[run.type] || run.type}</td>
                   <td className="px-4 py-3 text-sm text-slate-300 whitespace-nowrap">{fmtDate(run.periodFrom)} — {fmtDate(run.periodTo)}</td>
                   <td className="px-4 py-3 text-sm text-slate-400 font-mono">{fmt(run.exchangeRate)}</td>
@@ -204,6 +219,13 @@ export default function PayrollRunsPage() {
                 <select value={type} onChange={(e) => setType(e.target.value)} className={inputCls}>
                   <option value="WEEKLY">Semanal</option>
                   <option value="BIWEEKLY">Quincenal</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">Versión del cálculo</label>
+                <select value={calcVersion} onChange={(e) => setCalcVersion(Number(e.target.value))} className={inputCls}>
+                  <option value={1}>v1 — Clásica (descanso fijo)</option>
+                  <option value={2}>v2 — Descanso promediado + Domingo/Feriado</option>
                 </select>
               </div>
               <div className="grid grid-cols-2 gap-3">

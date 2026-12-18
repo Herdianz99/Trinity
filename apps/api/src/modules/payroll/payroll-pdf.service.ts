@@ -43,10 +43,10 @@ export class PayrollPdfService {
     return { name: c?.companyName || 'Trinity', rif: c?.rif || '' };
   }
 
-  // Parámetros del motor para la frecuencia de la corrida (para desglosar cada concepto).
-  private async engineFor(type: string): Promise<PayrollParams> {
+  // Parámetros del motor para la frecuencia y versión de la corrida (para desglosar cada concepto).
+  private async engineFor(type: string, calcVersion = 1): Promise<PayrollParams> {
     const param = (await this.prisma.payrollParam.findUnique({ where: { id: 'singleton' } })) ?? DEFAULT_PAYROLL_PARAM;
-    return buildEngineParams(type, param);
+    return buildEngineParams(type, param, calcVersion);
   }
 
   // ------- Recibo de pago (un empleado por página) -------
@@ -84,10 +84,12 @@ export class PayrollPdfService {
     };
 
     // Desglose por concepto: cada entrada editable en su propia línea (nunca agrupada).
+    const isV2 = (run.calcVersion ?? 1) >= 2;
     const c = computePayrollLine({
       salaryBaseUsd: line.salaryBaseUsd,
       daysWorked: line.daysWorked,
       daysRest: line.daysRest,
+      sundayHolidayDays: line.sundayHolidayDays,
       overtimeDayHours: line.overtimeDayHours,
       overtimeNightHours: line.overtimeNightHours,
       bonusUsd: line.bonusUsd,
@@ -95,22 +97,50 @@ export class PayrollPdfService {
       creditDeductionBs: line.creditDeductionBs,
       rate: run.exchangeRate,
     }, eng);
-    const workedBs = r2(line.daysWorked * c.dailyUsd * run.exchangeRate);
-    const restBs = r2(line.daysRest * c.dailyUsd * run.exchangeRate);
 
-    // Sin horas extra: el total/neto se recalcula solo con salario + deducciones
-    // (las HE se pagan aparte). Con horas extra: se usa el gross/neto completo.
-    const grossBs = includeOvertime ? c.grossBs : c.salaryBs;
-    const netBs = includeOvertime ? c.netBs : r2(c.salaryBs - c.totalDeductionsBs);
+    // Sin horas extra:
+    // - v1: total/neto solo con salario (trabajados + descanso) − deducciones.
+    // - v2 (Opción B): incluye Domingo/Feriado y conserva el mismo Días de descanso (promediado si aplica) de la corrida.
+    const baseSinHE = isV2 ? r2(c.salaryBs + c.sundayHolidayBs) : c.salaryBs;
+    const grossBs = includeOvertime ? c.grossBs : baseSinHE;
+    const netBs = includeOvertime ? c.netBs : r2(baseSinHE - c.totalDeductionsBs);
     const netUsd = run.exchangeRate > 0 ? r2(netBs / run.exchangeRate) : 0;
 
     y = box('ASIGNACIONES', y);
-    y = money(`Dias trabajados (${line.daysWorked})`, workedBs, y);
-    y = money(`Dias de descanso (${line.daysRest})`, restBs, y);
-    if (includeOvertime && line.overtimeDayHours > 0) y = money(`Horas extra diurnas (${line.overtimeDayHours})`, c.otDayTotalBs, y);
-    if (includeOvertime && line.overtimeNightHours > 0) y = money(`Horas extra nocturnas (${line.overtimeNightHours})`, c.otNightTotalBs, y);
-    // Bonificación: solo en el recibo "con horas extra" (el "sin horas extra" no la incluye).
-    if (includeOvertime && line.bonusUsd > 0) y = money(`Bonificacion ($${fmt(line.bonusUsd)})`, c.bonusBs, y);
+    let assignRows = 0;
+    if (isV2) {
+      y = money(`Dias trabajados (${line.daysWorked})`, c.workedBs, y); assignRows++;
+      if (line.sundayHolidayDays > 0) {
+        y = money(`Domingo / Feriado (${line.sundayHolidayDays})`, c.sundayHolidayBs, y); assignRows++;
+      }
+      if (includeOvertime && line.overtimeDayHours > 0) {
+        y = money(`Horas extra diurnas (${line.overtimeDayHours})`, c.otDayTotalBs, y); assignRows++;
+      }
+      if (includeOvertime && line.overtimeNightHours > 0) {
+        y = money(`Horas extra nocturnas (${line.overtimeNightHours})`, c.otNightTotalBs, y); assignRows++;
+      }
+      const restLabel = c.restAveraged
+        ? `Dias de descanso promediado (${line.daysRest})`
+        : `Dias de descanso (${line.daysRest})`;
+      y = money(restLabel, c.restBs, y); assignRows++;
+      // Bonificación siempre de última (solo en el recibo "con horas extra").
+      if (includeOvertime && line.bonusUsd > 0) {
+        y = money(`Bonificacion ($${fmt(line.bonusUsd)})`, c.bonusBs, y); assignRows++;
+      }
+    } else {
+      y = money(`Dias trabajados (${line.daysWorked})`, c.workedBs, y); assignRows++;
+      y = money(`Dias de descanso (${line.daysRest})`, c.restBs, y); assignRows++;
+      if (includeOvertime && line.overtimeDayHours > 0) {
+        y = money(`Horas extra diurnas (${line.overtimeDayHours})`, c.otDayTotalBs, y); assignRows++;
+      }
+      if (includeOvertime && line.overtimeNightHours > 0) {
+        y = money(`Horas extra nocturnas (${line.overtimeNightHours})`, c.otNightTotalBs, y); assignRows++;
+      }
+      // Bonificación: solo en el recibo "con horas extra" (el "sin horas extra" no la incluye).
+      if (includeOvertime && line.bonusUsd > 0) {
+        y = money(`Bonificacion ($${fmt(line.bonusUsd)})`, c.bonusBs, y); assignRows++;
+      }
+    }
     y = money('Total asignaciones', grossBs, y, true);
     y += 6;
 
@@ -120,7 +150,7 @@ export class PayrollPdfService {
     if (c.incesBs > 0) y = money('INCES', c.incesBs, y);
     if (c.manualDeductionBs > 0) y = money('Deduccion manual', c.manualDeductionBs, y);
     if (c.creditDeductionBs > 0) y = money('Deduccion de credito (CxC)', c.creditDeductionBs, y);
-    y = money('Total deducciones', line.totalDeductionsBs, y, true);
+    y = money('Total deducciones', isV2 ? c.totalDeductionsBs : line.totalDeductionsBs, y, true);
     y += 6;
 
     doc.moveTo(L, y).lineTo(L + W, y).stroke('#999'); y += 8;
@@ -129,7 +159,7 @@ export class PayrollPdfService {
     doc.text(`${fmt(netBs)} Bs`, L + 310, y, { width: 222, align: 'right' });
     y += 15;
     doc.fontSize(9).font('Helvetica').fillColor('#333').text(`Equivalente: $${fmt(netUsd)}`, L + 260, y, { width: 272, align: 'right' });
-    y += 40;
+    y += assignRows >= 6 ? 26 : 38;
 
     // Firmas
     doc.fontSize(8).fillColor('#000');
@@ -147,7 +177,7 @@ export class PayrollPdfService {
     const line = run.lines.find((l) => l.id === lineId);
     if (!line) throw new NotFoundException('Línea no encontrada en esta corrida');
     const company = await this.company();
-    const eng = await this.engineFor(run.type);
+    const eng = await this.engineFor(run.type, run.calcVersion);
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({ size: 'LETTER', margin: 40 });
       const buffers: Buffer[] = [];
@@ -163,7 +193,7 @@ export class PayrollPdfService {
   async generateAllReceipts(runId: string, includeOvertime = true): Promise<Buffer> {
     const run = await this.loadRun(runId);
     const company = await this.company();
-    const eng = await this.engineFor(run.type);
+    const eng = await this.engineFor(run.type, run.calcVersion);
     return new Promise((resolve, reject) => {
       const doc = new PDFDocument({ size: 'LETTER', margin: 40 });
       const buffers: Buffer[] = [];
@@ -183,12 +213,13 @@ export class PayrollPdfService {
 
   // ------- Relación por departamento -------
 
-  // opts.totalNetPlusHE: variante donde la columna "Total" = Total neto (salario − deducciones)
-  // + Total HE, en vez del gross (salario + HE sin deducciones). Pedido por RRHH.
+  // opts.totalNetPlusHE: variante donde la columna "Total" = Total neto (salario [+ dom/fer] − deducciones)
+  // + Total HE, en vez del gross (salario [+ dom/fer] + HE sin deducciones). Pedido por RRHH.
   async generateRelation(runId: string, opts?: { totalNetPlusHE?: boolean }): Promise<Buffer> {
     const run = await this.loadRun(runId);
     const company = await this.company();
-    const eng = await this.engineFor(run.type);
+    const isV2 = (run.calcVersion ?? 1) >= 2;
+    const eng = await this.engineFor(run.type, run.calcVersion);
 
     // Agrupar por departamento
     const groups = new Map<string, Line[]>();
@@ -208,20 +239,34 @@ export class PayrollPdfService {
       const L = 36, W = doc.page.width - 72; // 720
       const pageH = doc.page.height;
 
-      // Modelo de columnas: emp (izquierda) + 8 numéricas (derecha). Orden pedido por RRHH:
-      // Salario, IVSS, FAOV, Otras, Total neto (salario − deducciones), HE diurna, HE nocturna,
-      // Total (salario + HE, sin deducciones). Anchos suman ≤ W.
-      const NUM_W = { sal: 66, ivss: 48, faov: 48, otras: 54, neto: 72, heDia: 58, heNoc: 58, heTot: 62, total: 72 };
-      const NUM_KEYS = ['sal', 'ivss', 'faov', 'otras', 'neto', 'heDia', 'heNoc', 'heTot', 'total'] as const;
-      const NUM_HEAD = { sal: 'Salario', ivss: 'IVSS', faov: 'FAOV', otras: 'Otras', neto: 'Total neto', heDia: 'HE Diurna', heNoc: 'HE Noct.', heTot: 'Total HE', total: opts?.totalNetPlusHE ? 'Total (Neto+HE)' : 'Total' };
+      // Modelo de columnas:
+      // - v1: emp + 9 numéricas (Salario, IVSS, FAOV, Otras, Total neto, HE Diurna, HE Noct., Total HE, Total)
+      // - v2: emp + 10 numéricas (agrega Dom./Fer. junto a Salario; Total neto incluye Dom./Fer.)
+      const NUM_W: Record<string, number> = isV2
+        ? { sal: 60, domFer: 54, ivss: 44, faov: 44, otras: 50, neto: 66, heDia: 54, heNoc: 54, heTot: 56, total: 66 }
+        : { sal: 66, ivss: 48, faov: 48, otras: 54, neto: 72, heDia: 58, heNoc: 58, heTot: 62, total: 72 };
+      const NUM_KEYS: readonly string[] = isV2
+        ? ['sal', 'domFer', 'ivss', 'faov', 'otras', 'neto', 'heDia', 'heNoc', 'heTot', 'total']
+        : ['sal', 'ivss', 'faov', 'otras', 'neto', 'heDia', 'heNoc', 'heTot', 'total'];
+      const NUM_HEAD: Record<string, string> = {
+        sal: 'Salario',
+        domFer: 'Dom./Fer.',
+        ivss: 'IVSS',
+        faov: 'FAOV',
+        otras: 'Otras',
+        neto: 'Total neto',
+        heDia: 'HE Diurna',
+        heNoc: 'HE Noct.',
+        heTot: 'Total HE',
+        total: opts?.totalNetPlusHE ? 'Total (Neto+HE)' : 'Total',
+      };
       const empW = W - NUM_KEYS.reduce((s, k) => s + NUM_W[k], 0); // ancho de la columna empleado
       const colX: Record<string, number> = {};
       let acc = L + empW;
       for (const k of NUM_KEYS) { colX[k] = acc; acc += NUM_W[k]; }
       const colEnd = L + W;
-      // Dibuja las 7 celdas numéricas de una fila (right-aligned).
       const numCells = (vals: Record<string, number>, y: number) => {
-        for (const k of NUM_KEYS) doc.text(fmt(vals[k]), colX[k], y, { width: NUM_W[k], align: 'right' });
+        for (const k of NUM_KEYS) doc.text(fmt(vals[k] ?? 0), colX[k], y, { width: NUM_W[k], align: 'right' });
       };
 
       const header = (y: number): number => {
@@ -244,32 +289,37 @@ export class PayrollPdfService {
       let y = header(40);
       y = tableHead(y);
 
-      const g = { sal: 0, ivss: 0, faov: 0, otras: 0, neto: 0, heDia: 0, heNoc: 0, heTot: 0, total: 0 };
+      const makeTotals = (): Record<string, number> => ({
+        sal: 0, domFer: 0, ivss: 0, faov: 0, otras: 0, neto: 0, heDia: 0, heNoc: 0, heTot: 0, total: 0,
+      });
+      const g = makeTotals();
 
       for (const [dept, lines] of groups) {
         if (y > pageH - 70) { doc.addPage(); y = tableHead(40); }
         doc.fontSize(8).font('Helvetica-Bold').fillColor('#1a4d2e').text(dept.toUpperCase(), L, y); y += 12;
 
-        const s = { sal: 0, ivss: 0, faov: 0, otras: 0, neto: 0, heDia: 0, heNoc: 0, heTot: 0, total: 0 };
+        const s = makeTotals();
         doc.fontSize(7.5).font('Helvetica').fillColor('#000');
         for (const l of lines) {
           if (y > pageH - 60) { doc.addPage(); y = tableHead(40); }
           const otras = Math.round((l.totalDeductionsBs - l.ivssBs - l.faovBs) * 100) / 100;
-          // Total neto = salario − deducciones (SIN horas extra). Total = salario + HE (SIN deducciones).
-          const netoSinHE = Math.round((l.salaryBs - l.totalDeductionsBs) * 100) / 100;
+          const domFerBs = isV2 ? l.sundayHolidayBs : 0;
+          // Total neto = salario (+ dom/fer en v2) − deducciones (SIN horas extra).
+          const netoSinHE = Math.round((l.salaryBs + domFerBs - l.totalDeductionsBs) * 100) / 100;
           const c = computePayrollLine({
             salaryBaseUsd: l.salaryBaseUsd, daysWorked: l.daysWorked, daysRest: l.daysRest,
+            sundayHolidayDays: l.sundayHolidayDays,
             overtimeDayHours: l.overtimeDayHours, overtimeNightHours: l.overtimeNightHours,
             bonusUsd: l.bonusUsd,
             manualDeductionUsd: l.manualDeductionUsd, creditDeductionBs: l.creditDeductionBs,
             rate: run.exchangeRate,
           }, eng);
-          // Total: por defecto el gross (salario + HE); en la variante Neto+HE = Total neto + Total HE.
+          // Total: por defecto el gross; en la variante Neto+HE = Total neto + Total HE.
           const totalCol = opts?.totalNetPlusHE
             ? Math.round((netoSinHE + c.overtimeBs) * 100) / 100
             : l.grossBs;
-          const vals = {
-            sal: l.salaryBs, ivss: l.ivssBs, faov: l.faovBs, otras, neto: netoSinHE,
+          const vals: Record<string, number> = {
+            sal: l.salaryBs, domFer: domFerBs, ivss: l.ivssBs, faov: l.faovBs, otras, neto: netoSinHE,
             heDia: c.otDayTotalBs, heNoc: c.otNightTotalBs, heTot: c.overtimeBs, total: totalCol,
           };
           doc.font('Helvetica').fillColor('#000');
@@ -358,14 +408,16 @@ export class PayrollPdfService {
       }
 
       const runs = data.runs;
+      const showHoliday = runs.some((r) => (r.calcVersion ?? 1) >= 2 || r.totalSundayHolidayBs > 0);
 
       if (runs.length <= 7) {
-        // Layout matriz: Empleado | Corrida 1 ... Corrida N | Salario | Total HE | Total
-        const salW = 68;
-        const heW = 62;
-        const totW = 72;
-        const fixedRight = salW + heW + totW;
-        const runW = Math.min(72, Math.floor((W - 165 - fixedRight) / runs.length));
+        // Layout matriz: Empleado | Corrida 1 ... Corrida N | Salario | [Dom./Fer.] | Total HE | Total
+        const salW = showHoliday ? 62 : 68;
+        const holW = showHoliday ? 56 : 0;
+        const heW = showHoliday ? 56 : 62;
+        const totW = showHoliday ? 66 : 72;
+        const fixedRight = salW + holW + heW + totW;
+        const runW = Math.min(72, Math.floor((W - 155 - fixedRight) / runs.length));
         const empW = W - fixedRight - runW * runs.length;
 
         const runXs: number[] = [];
@@ -375,9 +427,10 @@ export class PayrollPdfService {
           acc += runW;
         }
         const salX = acc;
-        const heX = salX + salW;
+        const holX = salX + salW;
+        const heX = holX + holW;
         const totX = heX + heW;
-        const bodyFontSize = runs.length >= 6 ? 7 : 7.5;
+        const bodyFontSize = runs.length >= 6 || (showHoliday && runs.length >= 5) ? 6.8 : 7.5;
 
         const drawTableHead = (yy: number): number => {
           doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#000');
@@ -390,6 +443,7 @@ export class PayrollPdfService {
           });
           doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#000');
           doc.text('Salario', salX, yy + 4, { width: salW, align: 'right' });
+          if (showHoliday) doc.text('Dom./Fer.', holX, yy + 4, { width: holW, align: 'right' });
           doc.text('Total HE', heX, yy + 4, { width: heW, align: 'right' });
           doc.text('Total', totX, yy + 4, { width: totW, align: 'right' });
           yy += 19;
@@ -400,6 +454,7 @@ export class PayrollPdfService {
         const drawNumericRow = (
           perRun: Record<string, { totalBs: number }>,
           salaryBs: number,
+          sundayHolidayBs: number,
           overtimeBs: number,
           totalBs: number,
           yy: number,
@@ -411,6 +466,7 @@ export class PayrollPdfService {
             doc.text(cell ? fmt(cell.totalBs) : '—', runXs[i], yy, { width: runW, align: 'right' });
           });
           doc.text(fmt(salaryBs), salX, yy, { width: salW, align: 'right' });
+          if (showHoliday) doc.text(fmt(sundayHolidayBs), holX, yy, { width: holW, align: 'right' });
           doc.text(fmt(overtimeBs), heX, yy, { width: heW, align: 'right' });
           doc.font('Helvetica-Bold').text(fmt(totalBs), totX, yy, { width: totW, align: 'right' });
         };
@@ -430,7 +486,7 @@ export class PayrollPdfService {
               ellipsis: true,
               lineBreak: false,
             });
-            drawNumericRow(emp.perRun, emp.salaryBs, emp.overtimeBs, emp.totalBs, y, false);
+            drawNumericRow(emp.perRun, emp.salaryBs, emp.sundayHolidayBs, emp.overtimeBs, emp.totalBs, y, false);
             y += 11.5;
           }
 
@@ -439,7 +495,7 @@ export class PayrollPdfService {
           y += 2;
           doc.fontSize(bodyFontSize).font('Helvetica-Bold').fillColor('#333');
           doc.text(`Subtotal ${group.department} (${group.employees.length})`, L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
-          drawNumericRow(group.subtotal.perRun, group.subtotal.salaryBs, group.subtotal.overtimeBs, group.subtotal.totalBs, y, true);
+          drawNumericRow(group.subtotal.perRun, group.subtotal.salaryBs, group.subtotal.sundayHolidayBs, group.subtotal.overtimeBs, group.subtotal.totalBs, y, true);
           y += 16;
         }
 
@@ -449,17 +505,19 @@ export class PayrollPdfService {
         y += 4;
         doc.fontSize(8).font('Helvetica-Bold').fillColor('#000');
         doc.text(`TOTAL GENERAL (${data.grandTotal.employeeCount})`, L, y, { width: empW - 4 });
-        drawNumericRow(data.grandTotal.perRun, data.grandTotal.salaryBs, data.grandTotal.overtimeBs, data.grandTotal.totalBs, y, true);
+        drawNumericRow(data.grandTotal.perRun, data.grandTotal.salaryBs, data.grandTotal.sundayHolidayBs, data.grandTotal.overtimeBs, data.grandTotal.totalBs, y, true);
       } else {
         // Layout desglosado cuando hay > 7 corridas (evita solapamiento de columnas)
-        const periodW = 140;
-        const salW = 100;
-        const heW = 90;
-        const totW = 105;
-        const empW = W - periodW - salW - heW - totW;
+        const periodW = 130;
+        const salW = showHoliday ? 84 : 100;
+        const holW = showHoliday ? 78 : 0;
+        const heW = showHoliday ? 78 : 90;
+        const totW = showHoliday ? 90 : 105;
+        const empW = W - periodW - salW - holW - heW - totW;
         const periodX = L + empW;
         const salX = periodX + periodW;
-        const heX = salX + salW;
+        const holX = salX + salW;
+        const heX = holX + holW;
         const totX = heX + heW;
         const runById = new Map(runs.map((r) => [r.id, r]));
 
@@ -468,6 +526,7 @@ export class PayrollPdfService {
           doc.text('Empleado / Corrida', L, yy, { width: empW - 4 });
           doc.text('Periodo', periodX, yy, { width: periodW });
           doc.text('Salario', salX, yy, { width: salW, align: 'right' });
+          if (showHoliday) doc.text('Dom./Fer.', holX, yy, { width: holW, align: 'right' });
           doc.text('Total HE', heX, yy, { width: heW, align: 'right' });
           doc.text('Total', totX, yy, { width: totW, align: 'right' });
           yy += 12;
@@ -488,6 +547,7 @@ export class PayrollPdfService {
             doc.text(`${emp.employeeCode} ${emp.employeeName}`.trim(), L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
             doc.text(`${Object.keys(emp.perRun).length} corrida(s)`, periodX, y, { width: periodW });
             doc.text(fmt(emp.salaryBs), salX, y, { width: salW, align: 'right' });
+            if (showHoliday) doc.text(fmt(emp.sundayHolidayBs), holX, y, { width: holW, align: 'right' });
             doc.text(fmt(emp.overtimeBs), heX, y, { width: heW, align: 'right' });
             doc.text(fmt(emp.totalBs), totX, y, { width: totW, align: 'right' });
             y += 11.5;
@@ -501,6 +561,7 @@ export class PayrollPdfService {
               doc.text(`    ${runMeta.number || r.id} (${TYPE_LABEL[runMeta.type] || runMeta.type})`, L, y, { width: empW - 4, ellipsis: true, lineBreak: false });
               doc.text(`${fmtDate(new Date(runMeta.periodFrom))} - ${fmtDate(new Date(runMeta.periodTo))}`, periodX, y, { width: periodW });
               doc.text(fmt(cell.salaryBs), salX, y, { width: salW, align: 'right' });
+              if (showHoliday) doc.text(fmt(cell.sundayHolidayBs), holX, y, { width: holW, align: 'right' });
               doc.text(fmt(cell.overtimeBs), heX, y, { width: heW, align: 'right' });
               doc.text(fmt(cell.totalBs), totX, y, { width: totW, align: 'right' });
               y += 10.5;
@@ -513,6 +574,7 @@ export class PayrollPdfService {
           doc.fontSize(8).font('Helvetica-Bold').fillColor('#333');
           doc.text(`Subtotal ${group.department} (${group.employees.length})`, L, y, { width: empW + periodW - 4 });
           doc.text(fmt(group.subtotal.salaryBs), salX, y, { width: salW, align: 'right' });
+          if (showHoliday) doc.text(fmt(group.subtotal.sundayHolidayBs), holX, y, { width: holW, align: 'right' });
           doc.text(fmt(group.subtotal.overtimeBs), heX, y, { width: heW, align: 'right' });
           doc.text(fmt(group.subtotal.totalBs), totX, y, { width: totW, align: 'right' });
           y += 16;
@@ -524,6 +586,7 @@ export class PayrollPdfService {
         doc.fontSize(8.5).font('Helvetica-Bold').fillColor('#000');
         doc.text(`TOTAL GENERAL (${data.grandTotal.employeeCount})`, L, y, { width: empW + periodW - 4 });
         doc.text(fmt(data.grandTotal.salaryBs), salX, y, { width: salW, align: 'right' });
+        if (showHoliday) doc.text(fmt(data.grandTotal.sundayHolidayBs), holX, y, { width: holW, align: 'right' });
         doc.text(fmt(data.grandTotal.overtimeBs), heX, y, { width: heW, align: 'right' });
         doc.text(fmt(data.grandTotal.totalBs), totX, y, { width: totW, align: 'right' });
       }

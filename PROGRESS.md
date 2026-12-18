@@ -44,6 +44,24 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 💰 Nómina v2: Descanso promediado + Domingo/Feriado + Selector v1/v2 (2026-12-18, Sesión 209) — ⏳ PENDIENTE DE DEPLOY
+- **Control de versión (`v1` clásica vs `v2` descanso promediado + domingo/feriado) sin afectar corridas actuales ni históricas:**
+  - **BD (migración idempotente `20261218170000_payroll_calc_v2`, espejada en `deploy/fix-schema.sql`):**
+    - `PayrollParam.holidayFactor DOUBLE PRECISION NOT NULL DEFAULT 1.5` y `PayrollParam.calcVersion INTEGER NOT NULL DEFAULT 1` (activo en `v1` por defecto para no alterar nada hasta enero).
+    - `PayrollRun.calcVersion INTEGER NOT NULL DEFAULT 1` (snapshot por corrida; las corridas existentes quedan en `v1` y las cerradas nunca cambian).
+    - `PayrollRunLine.sundayHolidayDays`, `sundayHolidayBs` y `restBs` (`DOUBLE PRECISION NOT NULL DEFAULT 0`).
+  - **Motor puro y pruebas (`apps/api/src/modules/payroll/payroll-calc.ts` + `payroll-calc.check.ts`, `payroll-summary.ts` + `payroll-summary.check.ts`):**
+    - En **v1**, la fórmula y recibos quedan 100% idénticos al histórico.
+    - En **v2**, `sundayHolidayBs = sundayHolidayDays × diario × holidayFactor`; el valor-hora para HE se mantiene sobre el salario base normal (sin circularidad); si hubo HE diurnas, HE nocturnas **o** domingo/feriado (y `daysWorked > 0`), `restBs = ((workedBs + sundayHolidayBs + otDayTotalBs + otNightTotalBs) / daysWorked) × daysRest` con `restAveraged = true`; la bonificación (`bonusUsd`) no entra en el promedio y queda de última.
+  - **API (`payroll-runs.service.ts`, DTOs, `payroll-pdf.service.ts`, `payroll-summary.ts`):**
+    - Creación de corrida hereda `PayrollParam.calcVersion` (con opción de elegir `v1`/`v2` al crear o cambiarla mientras esté en `DRAFT`).
+    - **Recibo PDF (`v2`):** orden exacto en `ASIGNACIONES`: `Dias trabajados`, `Domingo / Feriado` (incluido también en el recibo *sin horas extra*), `Horas extra diurnas`, `Horas extra nocturnas`, **`Dias de descanso promediado`** (si aplicó promedio) o `Dias de descanso` (si no aplicó), y **`Bonificacion`** al final. En recibo *sin horas extra* (Opción B), conserva `Domingo / Feriado` y el mismo `restBs` de la corrida, cuadrando exacto con `Total neto` de la Relación PDF.
+    - **Relación PDF y Reporte consolidado por fecha (API/PDF/Excel):** nueva columna `Dom./Fer.` para corridas `v2` (`Total neto` sin HE incluye `Dom./Fer.`).
+  - **Web (`/payroll/parameters`, `/payroll/runs`, `/payroll/runs/[id]`, `period-summary-report.tsx`):**
+    - Selector visual `v1` / `v2` y **Factor domingo / feriado** en `/payroll/parameters`.
+    - Badge `v1`/`v2` en el listado y cabecera de corridas; selector de versión al crear o mientras está en borrador; columna editable `Dom./Fer.` + columna calculada `Dom./Fer. Bs` + indicador `desc. prom.` en corridas `v2`; columna y tarjeta `Dom./Fer.` (con exportación Excel y PDF) en **Reporte por fecha**.
+- **Verificado en local:** `prisma generate` (v5.22.0), `payroll-calc.check.ts` (ALL PASSED), `payroll-summary.check.ts` (ALL PASSED), `tsc --noEmit` en `apps/web` y `apps/api`, y `nest build` con 0 errores.
+
 ## 🏷️ Opción "Agregar brecha" en el POS (cajas fiscales) + Fix timeout compras grandes + Conciliación Cashea (2026-12-16, Sesión 208) — ⏳ PENDIENTE DE DEPLOY
 - **Spec y plan:** `docs/superpowers/specs/2026-12-16-pos-agregar-brecha-design.md` y `docs/superpowers/plans/2026-12-16-pos-agregar-brecha.md`.
 - **Opción "Agregar brecha" en el POS (cajas fiscales, misma config opt-in `CompanyConfig.allowPosExcludeIva`):**

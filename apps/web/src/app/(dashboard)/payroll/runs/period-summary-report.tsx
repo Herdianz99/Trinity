@@ -9,6 +9,7 @@ import {
 
 interface RunAmountBreakdown {
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -18,10 +19,12 @@ interface SummaryRunColumn {
   number: string | null;
   type: string;
   status: string;
+  calcVersion?: number;
   periodFrom: string;
   periodTo: string;
   exchangeRate: number;
   totalSalaryBs: number;
+  totalSundayHolidayBs: number;
   totalOvertimeBs: number;
   totalBs: number;
 }
@@ -34,6 +37,7 @@ interface SummaryEmployeeRow {
   position: string;
   perRun: Record<string, RunAmountBreakdown>;
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -41,6 +45,7 @@ interface SummaryEmployeeRow {
 interface SummaryTotals {
   perRun: Record<string, RunAmountBreakdown>;
   salaryBs: number;
+  sundayHolidayBs: number;
   overtimeBs: number;
   totalBs: number;
 }
@@ -148,6 +153,7 @@ export default function PeriodSummaryReport() {
 
     const grandPerRun: Record<string, RunAmountBreakdown> = {};
     let grandSalary = 0;
+    let grandSundayHoliday = 0;
     let grandOvertime = 0;
     let grandTotal = 0;
     let empCount = 0;
@@ -167,36 +173,55 @@ export default function PeriodSummaryReport() {
 
       const subPerRun: Record<string, RunAmountBreakdown> = {};
       let subSalary = 0;
+      let subSundayHoliday = 0;
       let subOvertime = 0;
       let subTotal = 0;
 
       for (const e of emps) {
         empCount++;
         subSalary = r2(subSalary + e.salaryBs);
+        subSundayHoliday = r2(subSundayHoliday + (e.sundayHolidayBs ?? 0));
         subOvertime = r2(subOvertime + e.overtimeBs);
         subTotal = r2(subTotal + e.totalBs);
         for (const [rid, v] of Object.entries(e.perRun)) {
           const prev = subPerRun[rid];
           subPerRun[rid] = prev
-            ? { salaryBs: r2(prev.salaryBs + v.salaryBs), overtimeBs: r2(prev.overtimeBs + v.overtimeBs), totalBs: r2(prev.totalBs + v.totalBs) }
-            : { ...v };
+            ? {
+                salaryBs: r2(prev.salaryBs + v.salaryBs),
+                sundayHolidayBs: r2(prev.sundayHolidayBs + (v.sundayHolidayBs ?? 0)),
+                overtimeBs: r2(prev.overtimeBs + v.overtimeBs),
+                totalBs: r2(prev.totalBs + v.totalBs),
+              }
+            : { ...v, sundayHolidayBs: v.sundayHolidayBs ?? 0 };
         }
       }
 
       grandSalary = r2(grandSalary + subSalary);
+      grandSundayHoliday = r2(grandSundayHoliday + subSundayHoliday);
       grandOvertime = r2(grandOvertime + subOvertime);
       grandTotal = r2(grandTotal + subTotal);
       for (const [rid, v] of Object.entries(subPerRun)) {
         const prev = grandPerRun[rid];
         grandPerRun[rid] = prev
-          ? { salaryBs: r2(prev.salaryBs + v.salaryBs), overtimeBs: r2(prev.overtimeBs + v.overtimeBs), totalBs: r2(prev.totalBs + v.totalBs) }
-          : { ...v };
+          ? {
+              salaryBs: r2(prev.salaryBs + v.salaryBs),
+              sundayHolidayBs: r2(prev.sundayHolidayBs + (v.sundayHolidayBs ?? 0)),
+              overtimeBs: r2(prev.overtimeBs + v.overtimeBs),
+              totalBs: r2(prev.totalBs + v.totalBs),
+            }
+          : { ...v, sundayHolidayBs: v.sundayHolidayBs ?? 0 };
       }
 
       departments.push({
         department: g.department,
         employees: emps,
-        subtotal: { perRun: subPerRun, salaryBs: subSalary, overtimeBs: subOvertime, totalBs: subTotal },
+        subtotal: {
+          perRun: subPerRun,
+          salaryBs: subSalary,
+          sundayHolidayBs: subSundayHoliday,
+          overtimeBs: subOvertime,
+          totalBs: subTotal,
+        },
       });
     }
 
@@ -206,6 +231,7 @@ export default function PeriodSummaryReport() {
         employeeCount: empCount,
         perRun: grandPerRun,
         salaryBs: grandSalary,
+        sundayHolidayBs: grandSundayHoliday,
         overtimeBs: grandOvertime,
         totalBs: grandTotal,
       },
@@ -213,12 +239,15 @@ export default function PeriodSummaryReport() {
     };
   }, [data, search]);
 
+  const runs = data?.runs ?? [];
+  const showHoliday = runs.some((r) => (r.calcVersion ?? 1) >= 2 || (r.totalSundayHolidayBs ?? 0) > 0);
+  const totalCols = 1 + runs.length + (showHoliday ? 4 : 3);
+
   async function handleExportExcel() {
     if (!data || !filtered || data.runs.length === 0) return;
     setExporting(true);
     try {
       const XLSX = await import('xlsx');
-      const runs = data.runs;
 
       // Hoja 1: Matriz consolidada (igual a la tabla y al PDF)
       const summaryRows: Record<string, any>[] = [];
@@ -234,6 +263,7 @@ export default function PeriodSummaryReport() {
             row[label] = e.perRun[r.id]?.totalBs ?? 0;
           }
           row['Salario'] = e.salaryBs;
+          if (showHoliday) row['Dom./Fer.'] = e.sundayHolidayBs ?? 0;
           row['Total HE'] = e.overtimeBs;
           row['Total'] = e.totalBs;
           summaryRows.push(row);
@@ -249,18 +279,19 @@ export default function PeriodSummaryReport() {
         totalRow[label] = filtered.grandTotal.perRun[r.id]?.totalBs ?? 0;
       }
       totalRow['Salario'] = filtered.grandTotal.salaryBs;
+      if (showHoliday) totalRow['Dom./Fer.'] = filtered.grandTotal.sundayHolidayBs ?? 0;
       totalRow['Total HE'] = filtered.grandTotal.overtimeBs;
       totalRow['Total'] = filtered.grandTotal.totalBs;
       summaryRows.push(totalRow);
 
-      // Hoja 2: Desglose por empleado y corrida (Salario, Total HE, Total de cada corrida)
+      // Hoja 2: Desglose por empleado y corrida (Salario, [Dom./Fer.,] Total HE, Total de cada corrida)
       const detailRows: Record<string, any>[] = [];
       for (const g of filtered.departments) {
         for (const e of g.employees) {
           for (const r of runs) {
             const cell = e.perRun[r.id];
             if (!cell) continue;
-            detailRows.push({
+            const dRow: Record<string, any> = {
               Departamento: g.department,
               Codigo: e.employeeCode,
               Empleado: e.employeeName,
@@ -268,9 +299,11 @@ export default function PeriodSummaryReport() {
               Tipo: TYPE_LABEL[r.type] || r.type,
               Periodo: `${fmtDate(r.periodFrom)} - ${fmtDate(r.periodTo)}`,
               Salario: cell.salaryBs,
-              'Total HE': cell.overtimeBs,
-              Total: cell.totalBs,
-            });
+            };
+            if (showHoliday) dRow['Dom./Fer.'] = cell.sundayHolidayBs ?? 0;
+            dRow['Total HE'] = cell.overtimeBs;
+            dRow['Total'] = cell.totalBs;
+            detailRows.push(dRow);
           }
         }
       }
@@ -295,9 +328,6 @@ export default function PeriodSummaryReport() {
   function toggleExpand(empId: string) {
     setExpandedEmp((prev) => ({ ...prev, [empId]: !prev[empId] }));
   }
-
-  const runs = data?.runs ?? [];
-  const totalCols = 1 + runs.length + 3;
 
   return (
     <div className="space-y-4">
@@ -426,7 +456,7 @@ export default function PeriodSummaryReport() {
 
       {/* Tarjetas resumen */}
       {filtered && !loading && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className={`grid grid-cols-2 ${showHoliday ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-3`}>
           <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4">
             <p className="text-xs text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Users size={13} className="text-slate-400" /> Empleados {filtered.isFiltered ? '(filtrados)' : ''}
@@ -439,6 +469,13 @@ export default function PeriodSummaryReport() {
             <p className="text-2xl font-bold text-slate-100 mt-1 font-mono">{fmt(filtered.grandTotal.salaryBs)}</p>
             <p className="text-xs text-slate-500 mt-0.5">Bs acumulado</p>
           </div>
+          {showHoliday && (
+            <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4">
+              <p className="text-xs text-sky-300 uppercase tracking-wider">Dom. / Fer.</p>
+              <p className="text-2xl font-bold text-sky-300 mt-1 font-mono">{fmt(filtered.grandTotal.sundayHolidayBs ?? 0)}</p>
+              <p className="text-xs text-slate-500 mt-0.5">Bs domingos y feriados</p>
+            </div>
+          )}
           <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-4">
             <p className="text-xs text-slate-400 uppercase tracking-wider">Total HE</p>
             <p className="text-2xl font-bold text-amber-300 mt-1 font-mono">{fmt(filtered.grandTotal.overtimeBs)}</p>
@@ -475,6 +512,11 @@ export default function PeriodSummaryReport() {
                 <th className="text-right text-xs font-semibold text-slate-300 uppercase tracking-wider px-3 py-3 whitespace-nowrap bg-slate-800/95 border-l border-slate-700/60 min-w-[115px]">
                   Salario
                 </th>
+                {showHoliday && (
+                  <th className="text-right text-xs font-semibold text-sky-300 uppercase tracking-wider px-3 py-3 whitespace-nowrap bg-slate-800/95 min-w-[105px]">
+                    Dom./Fer.
+                  </th>
+                )}
                 <th className="text-right text-xs font-semibold text-amber-300 uppercase tracking-wider px-3 py-3 whitespace-nowrap bg-slate-800/95 min-w-[105px]">
                   Total HE
                 </th>
@@ -543,7 +585,7 @@ export default function PeriodSummaryReport() {
                                     className="px-3 py-2.5 text-sm text-right font-mono text-slate-300 whitespace-nowrap"
                                     title={
                                       cell
-                                        ? `${r.number}: Salario ${fmt(cell.salaryBs)} Bs · Total HE ${fmt(cell.overtimeBs)} Bs · Total ${fmt(cell.totalBs)} Bs`
+                                        ? `${r.number}: Salario ${fmt(cell.salaryBs)} Bs${showHoliday ? ` · Dom./Fer. ${fmt(cell.sundayHolidayBs ?? 0)} Bs` : ''} · Total HE ${fmt(cell.overtimeBs)} Bs · Total ${fmt(cell.totalBs)} Bs`
                                         : 'No participó en esta corrida'
                                     }
                                   >
@@ -554,6 +596,11 @@ export default function PeriodSummaryReport() {
                               <td className="px-3 py-2.5 text-sm text-right font-mono text-slate-200 whitespace-nowrap border-l border-slate-700/40 bg-slate-900/30">
                                 {fmt(emp.salaryBs)}
                               </td>
+                              {showHoliday && (
+                                <td className="px-3 py-2.5 text-sm text-right font-mono text-sky-300/90 whitespace-nowrap bg-slate-900/30">
+                                  {fmt(emp.sundayHolidayBs ?? 0)}
+                                </td>
+                              )}
                               <td className="px-3 py-2.5 text-sm text-right font-mono text-amber-300/90 whitespace-nowrap bg-slate-900/30">
                                 {fmt(emp.overtimeBs)}
                               </td>
@@ -574,6 +621,9 @@ export default function PeriodSummaryReport() {
                                           <th className="text-left px-3 py-1.5 font-semibold">Período</th>
                                           <th className="text-left px-3 py-1.5 font-semibold">Tipo</th>
                                           <th className="text-right px-3 py-1.5 font-semibold">Salario</th>
+                                          {showHoliday && (
+                                            <th className="text-right px-3 py-1.5 font-semibold text-sky-300">Dom./Fer.</th>
+                                          )}
                                           <th className="text-right px-3 py-1.5 font-semibold text-amber-300">Total HE</th>
                                           <th className="text-right px-3 py-1.5 font-semibold text-emerald-400">Total</th>
                                         </tr>
@@ -597,6 +647,9 @@ export default function PeriodSummaryReport() {
                                                 <td className="px-3 py-1.5">{fmtDate(r.periodFrom)} — {fmtDate(r.periodTo)}</td>
                                                 <td className="px-3 py-1.5 text-slate-400">{TYPE_LABEL[r.type] || r.type}</td>
                                                 <td className="px-3 py-1.5 text-right font-mono">{fmt(c.salaryBs)}</td>
+                                                {showHoliday && (
+                                                  <td className="px-3 py-1.5 text-right font-mono text-sky-300">{fmt(c.sundayHolidayBs ?? 0)}</td>
+                                                )}
                                                 <td className="px-3 py-1.5 text-right font-mono text-amber-300">{fmt(c.overtimeBs)}</td>
                                                 <td className="px-3 py-1.5 text-right font-mono font-semibold text-emerald-400">{fmt(c.totalBs)}</td>
                                               </tr>
@@ -628,6 +681,11 @@ export default function PeriodSummaryReport() {
                         <td className="px-3 py-2 text-xs text-right font-mono font-semibold text-slate-200 whitespace-nowrap border-l border-slate-700/50">
                           {fmt(group.subtotal.salaryBs)}
                         </td>
+                        {showHoliday && (
+                          <td className="px-3 py-2 text-xs text-right font-mono font-semibold text-sky-300 whitespace-nowrap">
+                            {fmt(group.subtotal.sundayHolidayBs ?? 0)}
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-xs text-right font-mono font-semibold text-amber-300 whitespace-nowrap">
                           {fmt(group.subtotal.overtimeBs)}
                         </td>
@@ -654,6 +712,11 @@ export default function PeriodSummaryReport() {
                     <td className="px-3 py-3 text-sm text-right font-mono font-bold text-white whitespace-nowrap border-l border-slate-700/60">
                       {fmt(filtered.grandTotal.salaryBs)}
                     </td>
+                    {showHoliday && (
+                      <td className="px-3 py-3 text-sm text-right font-mono font-bold text-sky-300 whitespace-nowrap">
+                        {fmt(filtered.grandTotal.sundayHolidayBs ?? 0)}
+                      </td>
+                    )}
                     <td className="px-3 py-3 text-sm text-right font-mono font-bold text-amber-300 whitespace-nowrap">
                       {fmt(filtered.grandTotal.overtimeBs)}
                     </td>

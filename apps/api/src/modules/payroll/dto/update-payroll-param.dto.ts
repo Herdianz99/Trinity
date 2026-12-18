@@ -1,4 +1,4 @@
-import { IsOptional, IsNumber, IsInt, Min } from 'class-validator';
+import { IsOptional, IsNumber, IsInt, Min, IsIn } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 // Parámetros globales de nómina (singleton). Todos opcionales: se actualiza lo que venga.
@@ -33,6 +33,12 @@ export class UpdatePayrollParamDto {
   @Min(1)
   otNightFactor?: number;
 
+  @ApiProperty({ required: false, description: 'Recargo día domingo/feriado sobre el salario diario (ej. 1.5)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  holidayFactor?: number;
+
   @ApiProperty({ required: false, description: 'Base días/mes (ej. 30)' })
   @IsOptional()
   @IsInt()
@@ -44,4 +50,10 @@ export class UpdatePayrollParamDto {
   @IsInt()
   @Min(1)
   weeklyHours?: number;
+
+  @ApiProperty({ required: false, description: 'Versión de cálculo activa para nuevas corridas (1 = clásica, 2 = descanso promediado + dom/feriado)' })
+  @IsOptional()
+  @IsInt()
+  @IsIn([1, 2])
+  calcVersion?: number;
 }

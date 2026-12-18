@@ -1,4 +1,4 @@
-import { IsString, IsIn, IsOptional, IsNumber, IsDateString, Min } from 'class-validator';
+import { IsString, IsIn, IsOptional, IsNumber, IsInt, IsDateString, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreatePayrollRunDto {
@@ -20,4 +20,10 @@ export class CreatePayrollRunDto {
   @IsNumber()
   @Min(0.0001)
   exchangeRate?: number;
+
+  @ApiProperty({ required: false, description: 'Versión de cálculo (1 = clásica, 2 = descanso promediado + dom/feriado); si se omite hereda la de Parámetros' })
+  @IsOptional()
+  @IsInt()
+  @IsIn([1, 2])
+  calcVersion?: number;
 }

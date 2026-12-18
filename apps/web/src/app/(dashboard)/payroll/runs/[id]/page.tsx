@@ -10,12 +10,15 @@ interface Line {
   salaryBaseUsd: number;
   daysWorked: number;
   daysRest: number;
+  sundayHolidayDays: number;
   overtimeDayHours: number;
   overtimeNightHours: number;
   bonusUsd: number;
   manualDeductionUsd: number;
   creditDeductionBs: number;
   salaryBs: number;
+  sundayHolidayBs: number;
+  restBs: number;
   overtimeBs: number;
   bonusBs: number;
   grossBs: number;
@@ -32,6 +35,7 @@ interface Run {
   id: string;
   number: string | null;
   type: string;
+  calcVersion?: number;
   periodFrom: string;
   periodTo: string;
   exchangeRate: number;
@@ -57,9 +61,10 @@ const TYPE_LABEL: Record<string, string> = { WEEKLY: 'Semanal', BIWEEKLY: 'Quinc
 const fmt = (n: number) => (n ?? 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDate = (s: string) => new Date(s).toLocaleDateString('es-VE', { timeZone: 'UTC' });
 
-// Campos capturables por el usuario
-const INPUT_FIELDS = ['daysWorked', 'daysRest', 'overtimeDayHours', 'overtimeNightHours', 'bonusUsd', 'manualDeductionUsd', 'creditDeductionBs'] as const;
-type InputField = typeof INPUT_FIELDS[number];
+// Campos capturables por el usuario (v2 añade días domingo/feriado)
+const INPUT_FIELDS_V1 = ['daysWorked', 'daysRest', 'overtimeDayHours', 'overtimeNightHours', 'bonusUsd', 'manualDeductionUsd', 'creditDeductionBs'] as const;
+const INPUT_FIELDS_V2 = ['daysWorked', 'daysRest', 'sundayHolidayDays', 'overtimeDayHours', 'overtimeNightHours', 'bonusUsd', 'manualDeductionUsd', 'creditDeductionBs'] as const;
+type InputField = typeof INPUT_FIELDS_V2[number];
 
 export default function PayrollRunDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -154,6 +159,25 @@ export default function PayrollRunDetailPage() {
   }, [run]);
 
   const isDraft = run?.status === 'DRAFT';
+  const isV2 = (run?.calcVersion ?? 1) >= 2;
+  const inputFields = isV2 ? INPUT_FIELDS_V2 : INPUT_FIELDS_V1;
+  const [savingVersion, setSavingVersion] = useState(false);
+
+  async function handleChangeVersion(nextVersion: number) {
+    if (!run || !isDraft || nextVersion === (run.calcVersion ?? 1)) return;
+    setSavingVersion(true); setMessage(null);
+    try {
+      const res = await fetch(`/api/proxy/payroll-runs/${id}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ calcVersion: nextVersion }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(Array.isArray(data.message) ? data.message[0] : data.message);
+      setRun(data);
+      setMessage({ type: 'success', text: `Versión de cálculo cambiada a v${nextVersion} y montos recalculados` });
+    } catch (err: any) { setMessage({ type: 'error', text: err.message }); }
+    setSavingVersion(false);
+  }
 
   // Al cambiar la fecha de la tasa, trae la tasa registrada de ese día (editable después).
   async function onRateDateChange(date: string) {
@@ -215,6 +239,7 @@ export default function PayrollRunDetailPage() {
           lines: run.lines.map((l) => ({
             id: l.id,
             daysWorked: l.daysWorked, daysRest: l.daysRest,
+            sundayHolidayDays: l.sundayHolidayDays ?? 0,
             overtimeDayHours: l.overtimeDayHours, overtimeNightHours: l.overtimeNightHours,
             bonusUsd: l.bonusUsd,
             manualDeductionUsd: l.manualDeductionUsd, creditDeductionBs: l.creditDeductionBs,
@@ -274,6 +299,16 @@ export default function PayrollRunDetailPage() {
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-bold text-white">{run.number}</h1>
               <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-semibold border ${run.status === 'CLOSED' ? 'bg-slate-500/15 text-slate-300 border-slate-500/30' : 'bg-amber-500/15 text-amber-400 border-amber-500/30'}`}>{run.status === 'CLOSED' ? 'Cerrada' : 'Borrador'}</span>
+              <span
+                className={`inline-flex px-2 py-0.5 rounded-full text-xs font-mono font-semibold border ${
+                  isV2
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                    : 'bg-slate-700/50 text-slate-300 border-slate-600/50'
+                }`}
+                title={isV2 ? 'Descanso promediado + Domingo/Feriado' : 'Fórmula clásica (descanso fijo)'}
+              >
+                {isV2 ? 'Fórmula v2' : 'Fórmula v1'}
+              </span>
             </div>
             <p className="text-sm text-slate-400">{TYPE_LABEL[run.type]} · {fmtDate(run.periodFrom)} — {fmtDate(run.periodTo)} · Tasa {fmt(run.exchangeRate)} Bs/$</p>
           </div>
@@ -378,11 +413,23 @@ export default function PayrollRunDetailPage() {
             {savingRate ? <Loader2 className="animate-spin" size={15} /> : <Save size={15} />} Aplicar tasa
           </button>
         )}
-        <p className="text-[11px] text-slate-500 flex-1 min-w-[220px] self-center">
+        <p className="text-[11px] text-slate-500 flex-1 min-w-[200px] self-center">
           {rateHint || (isDraft
             ? 'Al cambiar la fecha se trae la tasa de ese día; puedes ajustarla. Se recalculan todos los montos en Bs.'
-            : 'La corrida está cerrada; la tasa no se puede editar.')}
+            : 'La corrida está cerrada; la tasa y la versión no se pueden editar.')}
         </p>
+        <div className="border-l border-slate-700/60 pl-4">
+          <label className="block text-[11px] font-medium text-slate-400 mb-1">Versión de cálculo</label>
+          <select
+            value={run.calcVersion ?? 1}
+            disabled={!isDraft || savingVersion}
+            onChange={(e) => handleChangeVersion(Number(e.target.value))}
+            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-green-500 disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <option value={1}>v1 — Clásica</option>
+            <option value={2}>v2 — Promediado + Dom./Fer.</option>
+          </select>
+        </div>
       </div>
 
       {isDraft && (
@@ -398,12 +445,14 @@ export default function PayrollRunDetailPage() {
                 <Th className="text-left sticky left-0 bg-slate-800">Empleado</Th>
                 <Th>Días<br/>trab.</Th>
                 <Th>Días<br/>desc.</Th>
+                {isV2 && <Th className="text-sky-300">Dom./<br/>Fer.</Th>}
                 <Th>HE<br/>diurnas</Th>
                 <Th>HE<br/>noct.</Th>
                 <Th>Bonif.<br/>USD</Th>
                 <Th>Deduc.<br/>USD</Th>
                 <Th>Deduc.<br/>créd. Bs</Th>
                 <Th className="text-right bg-slate-800/60">Salario<br/>Bs</Th>
+                {isV2 && <Th className="text-right bg-slate-800/60 text-sky-300">Dom./Fer.<br/>Bs</Th>}
                 <Th className="text-right bg-slate-800/60">HE Bs</Th>
                 <Th className="text-right bg-slate-800/60">Bonif.<br/>Bs</Th>
                 <Th className="text-right bg-slate-800/60">Bruto<br/>Bs</Th>
@@ -468,18 +517,26 @@ export default function PayrollRunDetailPage() {
                       </div>
                     )}
                   </td>
-                  {INPUT_FIELDS.map((f) => (
+                  {inputFields.map((f) => (
                     <td key={f} className="px-1.5 py-1.5">
                       <input
                         type="number" min={0} step="any" disabled={!isDraft}
-                        value={l[f] === 0 ? '' : l[f]}
+                        value={(l[f] ?? 0) === 0 ? '' : l[f]}
                         onChange={(e) => setLineInput(l.id, f, Number(e.target.value) || 0)}
                         placeholder="0"
                         className="w-16 bg-slate-800 border border-slate-700 rounded px-1.5 py-1 text-right text-slate-100 font-mono text-xs focus:outline-none focus:border-green-500 disabled:opacity-60 disabled:cursor-not-allowed"
                       />
                     </td>
                   ))}
-                  <Td>{fmt(l.salaryBs)}</Td>
+                  <Td>
+                    <div title={isV2 && l.restBs > 0 ? `Incluye días de descanso: Bs ${fmt(l.restBs)}` : undefined}>
+                      {fmt(l.salaryBs)}
+                      {isV2 && l.daysWorked > 0 && (l.overtimeDayHours > 0 || l.overtimeNightHours > 0 || (l.sundayHolidayDays ?? 0) > 0) && (
+                        <div className="text-[9px] text-emerald-400/90 font-sans">desc. prom.</div>
+                      )}
+                    </div>
+                  </Td>
+                  {isV2 && <Td className={(l.sundayHolidayBs ?? 0) > 0 ? 'text-sky-300' : ''}>{fmt(l.sundayHolidayBs ?? 0)}</Td>}
                   <Td>{fmt(l.overtimeBs)}</Td>
                   <Td className={l.bonusBs > 0 ? 'text-emerald-300' : ''}>{fmt(l.bonusBs)}</Td>
                   <Td className="text-slate-200">{fmt(l.grossBs)}</Td>
@@ -506,8 +563,8 @@ export default function PayrollRunDetailPage() {
             <tfoot className="sticky bottom-0">
               <tr className="bg-slate-800 border-t-2 border-slate-600 font-semibold">
                 <td className="px-3 py-2.5 sticky left-0 bg-slate-800 text-slate-300">TOTALES ({run.lines.length})</td>
-                <td colSpan={7}></td>
-                <td colSpan={3}></td>
+                <td colSpan={inputFields.length}></td>
+                <td colSpan={isV2 ? 4 : 3}></td>
                 <Td className="text-slate-100">{fmt(run.totalGrossBs)}</Td>
                 <Td className="text-red-300">{fmt(run.totalDeductionsBs)}</Td>
                 <Td className="text-green-300">{fmt(run.totalNetBs)}</Td>

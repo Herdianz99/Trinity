@@ -10,13 +10,16 @@ interface PayrollParam {
   incesBs: number;
   otDayFactor: number;
   otNightFactor: number;
+  holidayFactor: number;
   monthDays: number;
   weeklyHours: number;
+  calcVersion: number;
 }
 
 const DEFAULTS: PayrollParam = {
   ivssBs: 0, faovBs: 0, incesBs: 0,
-  otDayFactor: 1.5, otNightFactor: 1.3, monthDays: 30, weeklyHours: 40,
+  otDayFactor: 1.5, otNightFactor: 1.3, holidayFactor: 1.5,
+  monthDays: 30, weeklyHours: 40, calcVersion: 1,
 };
 
 export default function PayrollParametersPage() {
@@ -39,8 +42,10 @@ export default function PayrollParametersPage() {
             incesBs: data.incesBs ?? 0,
             otDayFactor: data.otDayFactor ?? 1.5,
             otNightFactor: data.otNightFactor ?? 1.3,
+            holidayFactor: data.holidayFactor ?? 1.5,
             monthDays: data.monthDays ?? 30,
             weeklyHours: data.weeklyHours ?? 40,
+            calcVersion: data.calcVersion ?? 1,
           });
         }
       } catch { /* empty */ }
@@ -91,6 +96,50 @@ export default function PayrollParametersPage() {
         </div>
       )}
 
+      {/* Versión del cálculo */}
+      <div className="bg-slate-800/40 border border-slate-700/50 rounded-xl p-5 mb-4">
+        <h2 className="text-sm font-semibold text-slate-200">Versión del cálculo para nuevas corridas</h2>
+        <p className="text-xs text-slate-500 mt-0.5 mb-4">
+          Define qué fórmula se asigna por defecto al crear una corrida. Las corridas ya cerradas conservan siempre la versión con la que fueron calculadas.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => set('calcVersion', 1)}
+            className={`text-left p-3.5 rounded-xl border transition-colors ${
+              params.calcVersion === 1
+                ? 'bg-green-500/10 border-green-500/50 text-white'
+                : 'bg-slate-900/50 border-slate-700/70 text-slate-300 hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-sm font-semibold">Versión 1 — Clásica</span>
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${params.calcVersion === 1 ? 'bg-green-500/20 text-green-300' : 'bg-slate-800 text-slate-400'}`}>v1</span>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Días de descanso fijos (días descanso × diario). Sin columna Domingo/Feriado.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => set('calcVersion', 2)}
+            className={`text-left p-3.5 rounded-xl border transition-colors ${
+              params.calcVersion === 2
+                ? 'bg-emerald-500/10 border-emerald-500/50 text-white'
+                : 'bg-slate-900/50 border-slate-700/70 text-slate-300 hover:border-slate-600'
+            }`}
+          >
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-sm font-semibold">Versión 2 — Descanso promediado</span>
+              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${params.calcVersion === 2 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>v2</span>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Agrega columna Domingo/Feriado (diario × factor) y promedia los días de descanso cuando hay HE o domingo/feriado.
+            </p>
+          </button>
+        </div>
+      </div>
+
       {/* Deducciones fijas */}
       <Section title="Deducciones fijas de ley (Bs por período)" subtitle="Montos fijos sobre salario mínimo. Se restan solo si el empleado trabajó en el período.">
         <Field label="IVSS (Bs)"><MoneyInput value={params.ivssBs} onValueChange={(n) => set('ivssBs', n)} className={inputCls} /></Field>
@@ -98,10 +147,11 @@ export default function PayrollParametersPage() {
         <Field label="INCES (Bs)"><MoneyInput value={params.incesBs} onValueChange={(n) => set('incesBs', n)} className={inputCls} /></Field>
       </Section>
 
-      {/* Recargos horas extra */}
-      <Section title="Recargos de horas extra" subtitle="Factor diurno sobre el valor-hora; el nocturno se aplica sobre el diurno.">
+      {/* Recargos horas extra y feriados */}
+      <Section title="Recargos de horas extra y domingo / feriado" subtitle="Factor diurno sobre el valor-hora; el nocturno se aplica sobre el diurno; domingo/feriado sobre el salario diario (v2).">
         <Field label="Factor hora extra diurna"><MoneyInput value={params.otDayFactor} onValueChange={(n) => set('otDayFactor', n)} className={inputCls} /></Field>
         <Field label="Factor adicional nocturna"><MoneyInput value={params.otNightFactor} onValueChange={(n) => set('otNightFactor', n)} className={inputCls} /></Field>
+        <Field label="Factor domingo / feriado"><MoneyInput value={params.holidayFactor} onValueChange={(n) => set('holidayFactor', n)} className={inputCls} /></Field>
       </Section>
 
       {/* Bases de calculo */}

@@ -58,7 +58,7 @@ export class PayrollRunsService {
     const run = await tx.payrollRun.findUnique({ where: { id: runId }, include: { lines: true } });
     if (!run) throw new NotFoundException('Corrida no encontrada');
     const param = (await tx.payrollParam.findUnique({ where: { id: 'singleton' } })) ?? DEFAULT_PAYROLL_PARAM;
-    const eng = buildEngineParams(run.type, param);
+    const eng = buildEngineParams(run.type, param, run.calcVersion);
 
     let totalGross = 0, totalDed = 0, totalNet = 0;
     for (const line of run.lines) {
@@ -66,6 +66,7 @@ export class PayrollRunsService {
         salaryBaseUsd: line.salaryBaseUsd,
         daysWorked: line.daysWorked,
         daysRest: line.daysRest,
+        sundayHolidayDays: line.sundayHolidayDays,
         overtimeDayHours: line.overtimeDayHours,
         overtimeNightHours: line.overtimeNightHours,
         bonusUsd: line.bonusUsd,
@@ -76,9 +77,17 @@ export class PayrollRunsService {
       await tx.payrollRunLine.update({
         where: { id: line.id },
         data: {
-          salaryBs: res.salaryBs, overtimeBs: res.overtimeBs, bonusBs: res.bonusBs, grossBs: res.grossBs,
-          ivssBs: res.ivssBs, faovBs: res.faovBs, totalDeductionsBs: res.totalDeductionsBs,
-          netBs: res.netBs, netUsd: res.netUsd,
+          salaryBs: res.salaryBs,
+          sundayHolidayBs: res.sundayHolidayBs,
+          restBs: res.restBs,
+          overtimeBs: res.overtimeBs,
+          bonusBs: res.bonusBs,
+          grossBs: res.grossBs,
+          ivssBs: res.ivssBs,
+          faovBs: res.faovBs,
+          totalDeductionsBs: res.totalDeductionsBs,
+          netBs: res.netBs,
+          netUsd: res.netUsd,
         },
       });
       totalGross += res.grossBs; totalDed += res.totalDeductionsBs; totalNet += res.netBs;
@@ -97,6 +106,9 @@ export class PayrollRunsService {
       if (!today) throw new BadRequestException('No hay tasa de cambio registrada para hoy; registre la tasa o indique una manual');
       rate = today.rate;
     }
+
+    const param = (await this.prisma.payrollParam.findUnique({ where: { id: 'singleton' } })) ?? DEFAULT_PAYROLL_PARAM;
+    const calcVersion = dto.calcVersion ?? param.calcVersion ?? 1;
 
     // Empleados activos de esa frecuencia (sin los de vacaciones) → líneas iniciales (snapshot del sueldo base).
     const employees = await this.prisma.employee.findMany({
@@ -117,6 +129,7 @@ export class PayrollRunsService {
           periodFrom: new Date(dto.periodFrom),
           periodTo: new Date(dto.periodTo),
           exchangeRate: rate!,
+          calcVersion,
           status: 'DRAFT',
           createdById: userId,
           lines: {
@@ -279,6 +292,7 @@ export class PayrollRunsService {
           data: {
             ...(l.daysWorked !== undefined ? { daysWorked: l.daysWorked } : {}),
             ...(l.daysRest !== undefined ? { daysRest: l.daysRest } : {}),
+            ...(l.sundayHolidayDays !== undefined ? { sundayHolidayDays: l.sundayHolidayDays } : {}),
             ...(l.overtimeDayHours !== undefined ? { overtimeDayHours: l.overtimeDayHours } : {}),
             ...(l.overtimeNightHours !== undefined ? { overtimeNightHours: l.overtimeNightHours } : {}),
             ...(l.bonusUsd !== undefined ? { bonusUsd: l.bonusUsd } : {}),
@@ -293,7 +307,7 @@ export class PayrollRunsService {
     return this.findOne(id);
   }
 
-  // Editar cabecera (solo BORRADOR): fecha de la tasa y/o la tasa. Si viene rateDate y no viene
+  // Editar cabecera (solo BORRADOR): fecha de la tasa, tasa y/o versión de cálculo. Si viene rateDate y no viene
   // exchangeRate explicita, intenta traer la tasa registrada de ese dia. La tasa igual es editable
   // (si no hay tasa de ese dia se conserva la actual y el usuario puede escribirla). Recalcula Bs.
   async update(id: string, dto: UpdatePayrollRunDto) {
@@ -307,6 +321,10 @@ export class PayrollRunsService {
       data.rateDate = caracasDateKey(dto.rateDate);
     }
 
+    if (dto.calcVersion !== undefined) {
+      data.calcVersion = dto.calcVersion;
+    }
+
     let newRate = run.exchangeRate;
     if (dto.exchangeRate !== undefined && dto.exchangeRate > 0) {
       newRate = dto.exchangeRate;
@@ -318,7 +336,7 @@ export class PayrollRunsService {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.payrollRun.update({ where: { id }, data });
-      await this.recompute(tx, id); // recalcula todas las líneas con la nueva tasa
+      await this.recompute(tx, id); // recalcula todas las líneas con la nueva tasa / versión
     });
 
     return this.findOne(id);

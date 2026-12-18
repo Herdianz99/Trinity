@@ -19,6 +19,12 @@ export class PayrollLineInputDto {
   @Min(0)
   daysRest?: number;
 
+  @ApiProperty({ required: false, description: 'Días domingo/feriado trabajados (solo v2)' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  sundayHolidayDays?: number;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsNumber()

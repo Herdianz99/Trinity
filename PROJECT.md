@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 209 (2026-12-18) — Nómina v2: Descanso promediado + Domingo/Feriado + Selector de versión v1/v2
+- **BD (migración idempotente `20261218170000_payroll_calc_v2` + `deploy/fix-schema.sql`):** `PayrollParam.holidayFactor` (default `1.5`), `PayrollParam.calcVersion` (default `1`), `PayrollRun.calcVersion` (default `1`, congelado al cerrar para preservar corridas históricas) y `PayrollRunLine.sundayHolidayDays` / `sundayHolidayBs` / `restBs` (default `0`).
+- **Motor puro y pruebas (`payroll-calc.ts` + `payroll-calc.check.ts`, `payroll-summary.ts` + `payroll-summary.check.ts`):** `v1` intacta; en `v2`, `sundayHolidayBs = days × diario × holidayFactor`, valor-hora sin circularidad sobre el salario base normal, y si hubo HE diurnas/nocturnas o domingo/feriado (`daysWorked > 0`) calcula `restBs = ((workedBs + sundayHolidayBs + otDayTotalBs + otNightTotalBs) / daysWorked) × daysRest` (`restAveraged = true`); bonificación excluida del promedio y ubicada al final.
+- **API y PDFs (`payroll-runs.service.ts`, DTOs, `payroll-pdf.service.ts`):** selector de versión en parámetros, creación y borradores; recibo PDF `v2` con orden `Días trabajados → Domingo/Feriado → HE diurnas → HE nocturnas → Días de descanso [promediado] → Bonificación` (recibo *sin HE* mantiene `Domingo/Feriado` y el mismo descanso de la corrida, cuadrando con `Total neto` de la Relación PDF); columna `Dom./Fer.` en Relación PDF y Reporte consolidado PDF/Excel.
+- **Web (`/payroll/parameters`, `/payroll/runs`, `/payroll/runs/[id]`, `period-summary-report.tsx`):** tarjetas selectoras `v1`/`v2` y `Factor domingo / feriado` en Parámetros; selector de versión en creación y borradores, columnas `Dom./Fer.` y `Dom./Fer. Bs`, indicador `desc. prom.`, y soporte completo en Reporte por fecha + Excel.
+
 #### Sesión 208 (2026-12-16) — Opción "Agregar brecha" en el POS (cajas fiscales) + Fix timeout compras grandes + Conciliación Cashea
 - **Spec y plan:** `docs/superpowers/specs/2026-12-16-pos-agregar-brecha-design.md` y `docs/superpowers/plans/2026-12-16-pos-agregar-brecha.md`.
 - **BD (migración `20261216160000_pos_apply_brecha` + `deploy/fix-schema.sql`):** nueva columna `Invoice.applyBrecha` (`default false`), reutilizando el mismo opt-in `CompanyConfig.allowPosExcludeIva` para activar ambos interruptores del POS (**Quitar IVA** en cajas no fiscales y **Agregar brecha** en cajas fiscales).
