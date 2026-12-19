@@ -70,6 +70,13 @@ export class TransfersController {
     return this.transfersService.findOne(id);
   }
 
+  @Patch(':id')
+  @UseGuards(AuthGuard('jwt'), RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.WAREHOUSE)
+  update(@Param('id') id: string, @Body() dto: CreateTransferDto) {
+    return this.transfersService.update(id, dto);
+  }
+
   @Patch(':id/approve')
   @UseGuards(AuthGuard('jwt'), RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.SUPERVISOR)

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Loader2, Check, Ban, FileText } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Loader2, Check, Ban, FileText, Pencil } from 'lucide-react';
 
 interface TransferItem {
   id: string;
@@ -90,6 +90,7 @@ export default function TransferDetailPage() {
   }
 
   const canApprove = userRole === 'ADMIN' || userRole === 'SUPERVISOR';
+  const canEdit = userRole === 'ADMIN' || userRole === 'WAREHOUSE';
   const totalUnits = transfer.items.reduce((s, i) => s + i.quantity, 0);
 
   return (
@@ -125,6 +126,15 @@ export default function TransferDetailPage() {
           </button>
           {transfer.status === 'PENDING' && (
             <>
+              {canEdit && (
+                <button
+                  onClick={() => router.push(`/inventory/transfers/${transfer.id}/edit`)}
+                  disabled={saving}
+                  className="btn-secondary !py-2 text-sm flex items-center gap-1.5"
+                >
+                  <Pencil size={15} /> Editar
+                </button>
+              )}
               <button onClick={handleCancel} disabled={saving} className="btn-secondary !py-2 text-sm flex items-center gap-1.5">
                 <Ban size={15} /> Cancelar
               </button>

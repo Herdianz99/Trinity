@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeftRight, Plus, Loader2, Check, Ban } from 'lucide-react';
+import { ArrowLeftRight, Plus, Loader2, Check, Ban, Pencil } from 'lucide-react';
 
 interface Transfer {
   id: string;
@@ -62,6 +62,7 @@ export default function TransfersPage() {
   }
 
   const canApprove = userRole === 'ADMIN' || userRole === 'SUPERVISOR';
+  const canEdit = userRole === 'ADMIN' || userRole === 'WAREHOUSE';
 
   return (
     <div>
@@ -141,6 +142,15 @@ export default function TransfersPage() {
                   </td>
                   <td className="px-4 py-3 text-center">
                     <div className="flex items-center justify-center gap-1">
+                      {t.status === 'PENDING' && canEdit && (
+                        <button
+                          onClick={(e) => { e.stopPropagation(); router.push(`/inventory/transfers/${t.id}/edit`); }}
+                          className="p-1.5 rounded-lg hover:bg-blue-500/10 text-slate-400 hover:text-blue-400 transition-colors"
+                          title="Editar"
+                        >
+                          <Pencil size={14} />
+                        </button>
+                      )}
                       {t.status === 'PENDING' && canApprove && (
                         <button onClick={(e) => { e.stopPropagation(); handleApprove(t.id); }} className="p-1.5 rounded-lg hover:bg-green-500/10 text-slate-400 hover:text-green-400 transition-colors" title="Aprobar">
                           <Check size={14} />

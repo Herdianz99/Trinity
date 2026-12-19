@@ -99,7 +99,20 @@ export class TransfersService {
     const transfer = await this.prisma.transfer.findUnique({
       where: { id },
       include: {
-        items: { include: { product: true } },
+        items: {
+          include: {
+            product: {
+              include: {
+                stock: {
+                  select: {
+                    quantity: true,
+                    warehouse: { select: { id: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
         fromWarehouse: true,
         toWarehouse: true,
       },
@@ -110,6 +123,115 @@ export class TransfersService {
     }
 
     return transfer;
+  }
+
+  async update(id: string, dto: CreateTransferDto) {
+    const existing = await this.prisma.transfer.findUnique({
+      where: { id },
+      select: { id: true, status: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException(`Transferencia con id ${id} no encontrada`);
+    }
+    if (existing.status !== 'PENDING') {
+      throw new BadRequestException(
+        'Solo se pueden editar transferencias en estado pendiente (PENDING)',
+      );
+    }
+    if (!dto.fromWarehouseId || !dto.toWarehouseId) {
+      throw new BadRequestException('Debe indicar almacén origen y destino');
+    }
+    if (dto.fromWarehouseId === dto.toWarehouseId) {
+      throw new BadRequestException('El almacén origen y destino no pueden ser iguales');
+    }
+    if (!dto.items || dto.items.length === 0) {
+      throw new BadRequestException('La transferencia debe tener al menos un artículo');
+    }
+
+    // Consolidar duplicados por productId y validar cantidades positivas
+    const qtyByProduct = new Map<string, number>();
+    for (const item of dto.items) {
+      if (!item.quantity || item.quantity <= 0) {
+        throw new BadRequestException('Todas las cantidades deben ser mayores a 0');
+      }
+      qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) || 0) + item.quantity);
+    }
+    const normalizedItems = Array.from(qtyByProduct.entries()).map(([productId, quantity]) => ({
+      productId,
+      quantity,
+    }));
+
+    // Validar stock disponible en el almacén origen
+    for (const item of normalizedItems) {
+      const stock = await this.prisma.stock.findUnique({
+        where: {
+          productId_warehouseId: {
+            productId: item.productId,
+            warehouseId: dto.fromWarehouseId,
+          },
+        },
+      });
+
+      if (!stock || stock.quantity < item.quantity) {
+        const p = await this.prisma.product.findUnique({
+          where: { id: item.productId },
+          select: { code: true, name: true },
+        });
+        const label = p ? `${p.code} - ${p.name}` : item.productId;
+        throw new BadRequestException(
+          `Stock insuficiente de "${label}" en el almacen origen (disponible ${stock?.quantity ?? 0}, requiere ${item.quantity})`,
+        );
+      }
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      // Re-verificar estado dentro de la transacción para evitar condición de carrera con approve/cancel
+      const fresh = await tx.transfer.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (!fresh || fresh.status !== 'PENDING') {
+        throw new BadRequestException(
+          'La transferencia ya no está pendiente y no puede editarse',
+        );
+      }
+
+      await tx.transferItem.deleteMany({ where: { transferId: id } });
+
+      return tx.transfer.update({
+        where: { id },
+        data: {
+          fromWarehouseId: dto.fromWarehouseId,
+          toWarehouseId: dto.toWarehouseId,
+          notes: dto.notes ?? null,
+          items: {
+            create: normalizedItems.map((item) => ({
+              productId: item.productId,
+              quantity: item.quantity,
+            })),
+          },
+        },
+        include: {
+          items: {
+            include: {
+              product: {
+                include: {
+                  stock: {
+                    select: {
+                      quantity: true,
+                      warehouse: { select: { id: true } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          fromWarehouse: true,
+          toWarehouse: true,
+        },
+      });
+    });
   }
 
   async approve(id: string, userId: string) {
