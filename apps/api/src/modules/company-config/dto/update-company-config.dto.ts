@@ -1,4 +1,4 @@
-import { IsString, IsNumber, IsOptional, IsEmail, IsBoolean, ValidateIf, IsInt, Min } from 'class-validator';
+import { IsString, IsNumber, IsOptional, IsEmail, IsBoolean, ValidateIf, IsInt, Min, Max } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class UpdateCompanyConfigDto {
@@ -37,6 +37,14 @@ export class UpdateCompanyConfigDto {
   @IsOptional()
   @IsNumber()
   bregaGlobalPct?: number;
+
+  // Porcentaje maximo de descuento por pago en divisa que absorbe el Fondo diferencial (0 = apagado, opt-in).
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(90)
+  divisaDiscountPct?: number;
 
   @ApiProperty({ required: false })
   @IsOptional()

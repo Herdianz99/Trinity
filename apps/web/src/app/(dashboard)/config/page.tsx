@@ -93,6 +93,7 @@ interface CompanyConfig {
   phone: string;
   email: string;
   bregaGlobalPct: number;
+  divisaDiscountPct: number;
   defaultGananciaPct: number;
   defaultGananciaMayorPct: number;
   minGananciaAlertPct: number;
@@ -142,6 +143,7 @@ export default function ConfigPage() {
     phone: '',
     email: '',
     bregaGlobalPct: 0,
+    divisaDiscountPct: 0,
     defaultGananciaPct: 0,
     defaultGananciaMayorPct: 0,
     minGananciaAlertPct: 0,
@@ -316,6 +318,7 @@ export default function ConfigPage() {
           phone: data.phone || '',
           email: data.email || '',
           bregaGlobalPct: data.bregaGlobalPct || 0,
+          divisaDiscountPct: data.divisaDiscountPct || 0,
           defaultGananciaPct: data.defaultGananciaPct || 0,
           defaultGananciaMayorPct: data.defaultGananciaMayorPct || 0,
           minGananciaAlertPct: data.minGananciaAlertPct || 0,
@@ -418,6 +421,7 @@ export default function ConfigPage() {
           phone: config.phone || undefined,
           email: config.email || undefined,
           bregaGlobalPct: Number(config.bregaGlobalPct),
+          divisaDiscountPct: Math.min(90, Math.max(0, Number(config.divisaDiscountPct) || 0)),
           defaultGananciaPct: Number(config.defaultGananciaPct),
           defaultGananciaMayorPct: Number(config.defaultGananciaMayorPct),
           minGananciaAlertPct: Math.max(0, Number(config.minGananciaAlertPct) || 0),
@@ -859,6 +863,24 @@ export default function ConfigPage() {
                   onChange={(e) => handleChange('bregaGlobalPct', e.target.value)}
                   className="input-field"
                 />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  Descuento por pago en divisa (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="90"
+                  value={config.divisaDiscountPct}
+                  onChange={(e) => handleChange('divisaDiscountPct', e.target.value)}
+                  className="input-field"
+                  placeholder="0 (desactivado)"
+                />
+                <p className="text-xs text-slate-500 mt-1">
+                  Tope de descuento por pago en divisa absorbido por el Fondo diferencial en el KPI de Ganancia (0 = desactivado). El exceso (ej. cashback) sigue descontándose de la ganancia.
+                </p>
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-300 mb-1.5">

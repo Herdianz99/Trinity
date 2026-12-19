@@ -3631,3 +3631,7 @@ ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "excludeIva" BOOLEAN NOT NULL DEF
 
 -- Opcion "Agregar brecha" en el POS (mismo opt-in allowPosExcludeIva, solo cajas fiscales)
 ALTER TABLE "Invoice" ADD COLUMN IF NOT EXISTS "applyBrecha" BOOLEAN NOT NULL DEFAULT false;
+
+-- Fondo diferencial (acumulador de brecha y descuento por pago en divisa; opt-in con divisaDiscountPct = 0)
+ALTER TABLE "CompanyConfig" ADD COLUMN IF NOT EXISTS "divisaDiscountPct" DOUBLE PRECISION NOT NULL DEFAULT 0;
+ALTER TABLE "InvoiceItem" ADD COLUMN IF NOT EXISTS "bregaPct" DOUBLE PRECISION;

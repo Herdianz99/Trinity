@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 210 (2026-12-19) — Fondo diferencial (acumulador de brecha y ajuste por pago en divisa en KPI de Ganancia)
+- **Spec y plan:** `docs/superpowers/specs/2026-12-19-fondo-diferencial-brecha-design.md` y `docs/superpowers/plans/2026-12-19-fondo-diferencial-brecha.md`.
+- **BD (migración idempotente `20261219180000_differential_fund_divisa_discount` + `deploy/fix-schema.sql`):** `CompanyConfig.divisaDiscountPct` (default `0`, opt-in por empresa) e `InvoiceItem.bregaPct` (snapshot de brecha efectiva al facturar).
+- **Motor puro y pruebas (`common/brecha-fund.ts` + `brecha-fund.check.ts` 11/11 OK):** calcula brecha acumulada del período, fracción pagada en divisa (`divisaShare`, proporcional en mixtos y descontando vuelto) y descuento por pago en divisa absorbido hasta `min(discountPct, divisaDiscountPct)` (incluso en artículos sin brecha; el exceso como cashback o descuentos en Bs siguen en utilidad), neto de devoluciones (NCV `POSTED`).
+- **API y Web (`company-config`, `invoices`, `dashboard`, `reports`, `reports-pdf`, `/config`, `/dashboard`, `/reports/profit-margin`, `metrics-help.ts`):** campo `Descuento por pago en divisa (%)` en `/config`; consulta optimizada de `Payment` solo para facturas con descuento; cuadre exacto entre Dashboard y Reporte de Margen (web + PDF); nueva línea discreta `Fondo diferencial: $X` (con tooltip de desglose) debajo de `Otros ingresos` en la tarjeta **Ganancia** cuando `divisaDiscountPct > 0`.
+
 #### Sesión 209 (2026-12-18) — Nómina v2: Descanso promediado + Domingo/Feriado + Selector de versión v1/v2
 - **BD (migración idempotente `20261218170000_payroll_calc_v2` + `deploy/fix-schema.sql`):** `PayrollParam.holidayFactor` (default `1.5`), `PayrollParam.calcVersion` (default `1`), `PayrollRun.calcVersion` (default `1`, congelado al cerrar para preservar corridas históricas) y `PayrollRunLine.sundayHolidayDays` / `sundayHolidayBs` / `restBs` (default `0`).
 - **Motor puro y pruebas (`payroll-calc.ts` + `payroll-calc.check.ts`, `payroll-summary.ts` + `payroll-summary.check.ts`):** `v1` intacta; en `v2`, `sundayHolidayBs = days × diario × holidayFactor`, valor-hora sin circularidad sobre el salario base normal, y si hubo HE diurnas/nocturnas o domingo/feriado (`daysWorked > 0`) calcula `restBs = ((workedBs + sundayHolidayBs + otDayTotalBs + otNightTotalBs) / daysWorked) × daysRest` (`restAveraged = true`); bonificación excluida del promedio y ubicada al final.

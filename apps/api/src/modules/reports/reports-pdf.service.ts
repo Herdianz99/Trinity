@@ -235,6 +235,18 @@ export class ReportsPdfService {
     doc.text(`Margen Promedio: ${data.totals.avgMarginPct}%`, 40, y);
     doc.text(`Ganancia Total: $${this.fmt(data.totals.totalProfitUsd)}`, 260, y);
     y += 16;
+    if (data.differentialFund) {
+      const df = data.differentialFund;
+      doc.fontSize(8).font('Helvetica');
+      doc.text(
+        `Fondo Diferencial: $${this.fmt(df.netUsd)}  (Brecha generada: $${this.fmt(df.generatedUsd)}  |  Desc. divisa: -$${this.fmt(df.divisaDiscountUsd)})`,
+        40,
+        y,
+        { width: 515 },
+      );
+      y += 14;
+      doc.fontSize(9).font('Helvetica-Bold');
+    }
     doc.text(`Mas Rentable: ${data.mostProfitable}`, 40, y, { width: 515 });
     y += 20;
 

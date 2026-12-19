@@ -152,6 +152,7 @@ const DASHBOARD_HELP: MetricHelp[] = [
       'Margen = ganancia ÷ ventas sin IVA × 100.',
       '"Prom." = ticket promedio = Ventas (neto) ÷ n° de facturas.',
       '"Otros ingresos" = ganancia + el IVA cobrado en notas de entrega (series no fiscales).',
+      '"Fondo diferencial" (si hay % de descuento por divisa en /config) = brecha acumulada del período − descuentos por pago en divisa hasta ese tope (proporcional al pago en divisa, neto de devoluciones). Ese descuento por divisa se devuelve a la ganancia; cualquier exceso (ej. cashback) o descuento en Bs sigue restando de la ganancia.',
     ],
   },
   {
@@ -337,8 +338,8 @@ const PROFIT_MARGIN_HELP: MetricHelp[] = [
     key: 'pmGanancia',
     seccion: 'Reporte de margen de ganancia',
     titulo: 'Ganancia (Total Ventas − Total Costo)',
-    formula: 'ganancia = Total Ventas − Total Costo',
-    explicacion: 'Coincide con el KPI "Ganancia" del dashboard para el mismo rango de fechas.',
+    formula: 'ganancia = Total Ventas − Total Costo (+ desc. por divisa absorbido por Fondo diferencial, si aplica)',
+    explicacion: 'Coincide con el KPI "Ganancia" del dashboard para el mismo rango de fechas. Cuando la empresa configura un % de descuento por pago en divisa en /config, esa porción se descuenta del Fondo diferencial y se devuelve a la ganancia.',
   },
   {
     key: 'pmMargen',

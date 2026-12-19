@@ -8,6 +8,13 @@ import {
   isBelowMinGanancia,
 } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
+import {
+  computeInvoiceDivisaShare,
+  computeLineBrechaUsd,
+  computeLineDivisaDiscountAbsorbedUsd,
+  buildDifferentialFundSummary,
+  DifferentialFundSummary,
+} from '../../common/brecha-fund';
 
 const IVA_MULTIPLIERS: Record<IvaType, number> = {
   EXEMPT: 1,
@@ -208,6 +215,7 @@ export class DashboardService {
         marginPct: profit.marginPct,
         withNoteIvaUsd: profit.profitWithNoteIvaUsd,
         vsLastPeriod: pctChange(profit.profitUsd, prevProfit.profitUsd),
+        differentialFund: profit.differentialFund,
       },
       groupSales: {
         totalUsd: groupSales.totalUsd,
@@ -1005,8 +1013,23 @@ export class DashboardService {
           NOT: { customer: { isGroupCompany: true } },
         },
         select: {
+          id: true,
+          totalUsd: true,
+          igtfUsd: true,
+          applyBrecha: true,
           serie: { select: { isFiscal: true } },
-          items: { select: { totalUsd: true, ivaAmount: true, costUsd: true, quantity: true } },
+          items: {
+            select: {
+              id: true,
+              productId: true,
+              totalUsd: true,
+              ivaAmount: true,
+              costUsd: true,
+              quantity: true,
+              discountPct: true,
+              bregaPct: true,
+            },
+          },
         },
       }),
       this.prisma.creditDebitNote.findMany({
@@ -1021,66 +1044,237 @@ export class DashboardService {
           },
         },
         select: {
+          invoiceId: true,
           serie: { select: { isFiscal: true } },
-          items: { select: { productId: true, quantity: true, totalUsd: true, ivaAmount: true } },
-          invoice: { select: { items: { select: { productId: true, costUsd: true } } } },
+          items: {
+            select: {
+              invoiceItemId: true,
+              productId: true,
+              quantity: true,
+              totalUsd: true,
+              ivaAmount: true,
+              discountPct: true,
+            },
+          },
+          invoice: {
+            select: {
+              id: true,
+              totalUsd: true,
+              igtfUsd: true,
+              applyBrecha: true,
+              items: {
+                select: {
+                  id: true,
+                  productId: true,
+                  costUsd: true,
+                  bregaPct: true,
+                  discountPct: true,
+                },
+              },
+            },
+          },
         },
       }),
       this.prisma.companyConfig.findUnique({
-        where: { id: 'singleton' }, select: { bregaGlobalPct: true },
+        where: { id: 'singleton' }, select: { bregaGlobalPct: true, divisaDiscountPct: true },
       }),
     ]);
 
-    // La cifra principal descuenta SIEMPRE el IVA; el IVA de las notas de entrega (series no
-    // fiscales) se acumula aparte (noteIva) para la cifra secundaria "con IVA de notas".
-    let salesProfit = 0, salesRevenue = 0, salesNoteIva = 0;
-    for (const inv of invoices) {
-      const fiscal = !!inv.serie?.isFiscal;
-      for (const it of inv.items) {
-        const revenue = it.totalUsd - it.ivaAmount;
-        salesRevenue += revenue;
-        salesProfit += revenue - (it.costUsd || 0) * it.quantity;
-        if (!fiscal) salesNoteIva += it.ivaAmount;
+    const bregaGlobalPct = config?.bregaGlobalPct || 0;
+    const divisaDiscountPct = config?.divisaDiscountPct || 0;
+    const fundEnabled = divisaDiscountPct > 0;
+
+    // 1. Solo cuando el Fondo diferencial esta activo: cargar pagos unicamente para las
+    //    facturas que tienen algun descuento (~3% del total), evitando traer Payment del 97%.
+    const divisaShareMap = new Map<string, number>();
+    if (fundEnabled) {
+      const discountedInvoiceMeta = new Map<string, { totalUsd: number; igtfUsd: number }>();
+      for (const inv of invoices) {
+        if (inv.items.some((it) => (it.discountPct || 0) > 0)) {
+          discountedInvoiceMeta.set(inv.id, { totalUsd: inv.totalUsd, igtfUsd: inv.igtfUsd });
+        }
+      }
+      for (const note of notes) {
+        const inv = note.invoice;
+        if (!inv) continue;
+        const hasDisc =
+          note.items.some((it) => (it.discountPct || 0) > 0) ||
+          inv.items.some((ii) => (ii.discountPct || 0) > 0);
+        if (hasDisc) {
+          discountedInvoiceMeta.set(inv.id, { totalUsd: inv.totalUsd, igtfUsd: inv.igtfUsd });
+        }
+      }
+      if (discountedInvoiceMeta.size > 0) {
+        const payments = await this.prisma.payment.findMany({
+          where: { invoiceId: { in: Array.from(discountedInvoiceMeta.keys()) } },
+          select: {
+            invoiceId: true,
+            amountUsd: true,
+            method: { select: { isDivisa: true } },
+          },
+        });
+        const byInv = new Map<string, { amountUsd: number; isDivisa: boolean }[]>();
+        for (const p of payments) {
+          let arr = byInv.get(p.invoiceId);
+          if (!arr) {
+            arr = [];
+            byInv.set(p.invoiceId, arr);
+          }
+          arr.push({ amountUsd: p.amountUsd || 0, isDivisa: !!p.method?.isDivisa });
+        }
+        for (const [invId, meta] of discountedInvoiceMeta) {
+          divisaShareMap.set(
+            invId,
+            computeInvoiceDivisaShare({
+              totalUsd: meta.totalUsd,
+              igtfUsd: meta.igtfUsd,
+              payments: byInv.get(invId) ?? [],
+            }),
+          );
+        }
       }
     }
 
-    // Resolver el costo de lo devuelto. 1ro el costo historico de la factura original; lo que
-    // no se halle ahi se junta para un unico fallback al costo actual del producto (con brecha).
-    const bregaPct = config?.bregaGlobalPct || 0;
-    const pending: { productId: string | null; quantity: number; revenue: number; noteIva: number; histCost?: number }[] = [];
-    const missing = new Set<string>();
+    // 2. Resolver devoluciones y detectar productos que necesiten fallback de costo o brecha
+    const pending: {
+      invoiceId: string | null;
+      applyBrecha: boolean;
+      productId: string | null;
+      quantity: number;
+      revenue: number;
+      noteIva: number;
+      discountPct: number;
+      histCost?: number;
+      histBregaPct?: number | null;
+    }[] = [];
+    const missingCostPids = new Set<string>();
+    const missingBregaPids = new Set<string>();
+
+    if (fundEnabled) {
+      for (const inv of invoices) {
+        for (const it of inv.items) {
+          if (it.bregaPct == null && it.productId) missingBregaPids.add(it.productId);
+        }
+      }
+    }
+
     for (const note of notes) {
       const fiscal = !!note.serie?.isFiscal;
-      const costMap = new Map<string, number>();
+      const byItemId = new Map<string, { costUsd: number; bregaPct: number | null; discountPct: number }>();
+      const byProdId = new Map<string, { costUsd: number; bregaPct: number | null; discountPct: number }>();
       for (const ii of note.invoice?.items ?? []) {
-        if (ii.productId) costMap.set(ii.productId, ii.costUsd || 0);
+        const entry = {
+          costUsd: ii.costUsd || 0,
+          bregaPct: ii.bregaPct ?? null,
+          discountPct: ii.discountPct || 0,
+        };
+        byItemId.set(ii.id, entry);
+        if (ii.productId) byProdId.set(ii.productId, entry);
       }
       for (const it of note.items) {
         const revenue = it.totalUsd - it.ivaAmount;
         const noteIva = fiscal ? 0 : it.ivaAmount;
-        const histCost = it.productId ? costMap.get(it.productId) : undefined;
-        if (histCost === undefined && it.productId) missing.add(it.productId);
-        pending.push({ productId: it.productId, quantity: it.quantity, revenue, noteIva, histCost });
+        const orig =
+          (it.invoiceItemId ? byItemId.get(it.invoiceItemId) : undefined) ??
+          (it.productId ? byProdId.get(it.productId) : undefined);
+        const histCost = orig?.costUsd;
+        const histBregaPct = orig ? orig.bregaPct : undefined;
+        const discPct = (it.discountPct || 0) > 0 ? it.discountPct : (orig?.discountPct || 0);
+
+        if (histCost === undefined && it.productId) missingCostPids.add(it.productId);
+        if (fundEnabled && (histBregaPct == null) && it.productId) missingBregaPids.add(it.productId);
+
+        pending.push({
+          invoiceId: note.invoiceId,
+          applyBrecha: !!note.invoice?.applyBrecha,
+          productId: it.productId,
+          quantity: it.quantity,
+          revenue,
+          noteIva,
+          discountPct: discPct,
+          histCost,
+          histBregaPct,
+        });
       }
     }
+
+    // 3. Unica carga de fallback para productos faltantes (costo y/o bregaPct historico nulo)
+    const fallbackPids = new Set<string>([...missingCostPids, ...missingBregaPids]);
     const fallbackCost = new Map<string, number>();
-    if (missing.size > 0) {
+    const fallbackProdMeta = new Map<
+      string,
+      { bregaApplies: boolean; isService: boolean; categoryBregaPct: number }
+    >();
+    if (fallbackPids.size > 0) {
       const catBregaMap = await buildCategoryBregaMap(this.prisma);
       const prods = await this.prisma.product.findMany({
-        where: { id: { in: Array.from(missing) } },
-        select: { id: true, costUsd: true, bregaApplies: true, categoryId: true },
+        where: { id: { in: Array.from(fallbackPids) } },
+        select: { id: true, costUsd: true, bregaApplies: true, isService: true, categoryId: true },
       });
       for (const p of prods) {
-        const effBrega = resolveBregaPct({
+        const categoryBregaPct = p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0;
+        fallbackProdMeta.set(p.id, {
           bregaApplies: p.bregaApplies,
-          categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
-          bregaGlobalPct: bregaPct,
+          isService: p.isService,
+          categoryBregaPct,
+        });
+        const effBrega = resolveBregaPct({
+          bregaApplies: p.bregaApplies && !p.isService,
+          categoryBregaPct,
+          bregaGlobalPct,
         });
         fallbackCost.set(p.id, effectiveCost(p.costUsd, effBrega));
       }
     }
 
+    const resolveFallbackBrega = (productId: string | null, applyBrecha: boolean): number => {
+      if (!productId) return 0;
+      const meta = fallbackProdMeta.get(productId);
+      if (!meta || meta.isService) return 0;
+      return resolveBregaPct({
+        bregaApplies: meta.bregaApplies || applyBrecha,
+        categoryBregaPct: meta.categoryBregaPct,
+        bregaGlobalPct,
+      });
+    };
+
+    // 4. Acumular ventas (ingreso neto de IVA + brecha generada + descuento divisa absorbido)
+    let salesProfit = 0, salesRevenue = 0, salesNoteIva = 0;
+    let salesBrecha = 0, salesDivisaAbsorbed = 0;
+    for (const inv of invoices) {
+      const fiscal = !!inv.serie?.isFiscal;
+      const divisaShare = fundEnabled ? (divisaShareMap.get(inv.id) || 0) : 0;
+      for (const it of inv.items) {
+        const revenue = it.totalUsd - it.ivaAmount;
+        salesRevenue += revenue;
+        salesProfit += revenue - (it.costUsd || 0) * it.quantity;
+        if (!fiscal) salesNoteIva += it.ivaAmount;
+
+        if (fundEnabled) {
+          const lineBregaPct =
+            it.bregaPct != null
+              ? it.bregaPct
+              : resolveFallbackBrega(it.productId, !!inv.applyBrecha);
+          salesBrecha += computeLineBrechaUsd({
+            costUsd: it.costUsd || 0,
+            quantity: it.quantity,
+            bregaPct: lineBregaPct,
+          });
+          if ((it.discountPct || 0) > 0 && divisaShare > 0) {
+            salesDivisaAbsorbed += computeLineDivisaDiscountAbsorbedUsd({
+              revenueNet: revenue,
+              discountPct: it.discountPct || 0,
+              divisaDiscountPct,
+              divisaShare,
+            });
+          }
+        }
+      }
+    }
+
+    // 5. Restar devoluciones (costo, brecha generada y descuento divisa absorbido)
     let returnsProfit = 0, returnsRevenue = 0, returnsNoteIva = 0;
+    let returnsBrecha = 0, returnsDivisaAbsorbed = 0;
     for (const r of pending) {
       const unitCost = r.histCost !== undefined
         ? r.histCost
@@ -1088,16 +1282,49 @@ export class DashboardService {
       returnsRevenue += r.revenue;
       returnsProfit += r.revenue - unitCost * r.quantity;
       returnsNoteIva += r.noteIva;
+
+      if (fundEnabled) {
+        const lineBregaPct =
+          r.histBregaPct != null
+            ? r.histBregaPct
+            : resolveFallbackBrega(r.productId, r.applyBrecha);
+        returnsBrecha += computeLineBrechaUsd({
+          costUsd: unitCost,
+          quantity: r.quantity,
+          bregaPct: lineBregaPct,
+        });
+        const divisaShare = r.invoiceId ? (divisaShareMap.get(r.invoiceId) || 0) : 0;
+        if (r.discountPct > 0 && divisaShare > 0) {
+          returnsDivisaAbsorbed += computeLineDivisaDiscountAbsorbedUsd({
+            revenueNet: r.revenue,
+            discountPct: r.discountPct,
+            divisaDiscountPct,
+            divisaShare,
+          });
+        }
+      }
     }
 
-    const netProfit = salesProfit - returnsProfit;
+    const netBaseProfit = salesProfit - returnsProfit;
+    const netDivisaAbsorbed = fundEnabled ? (salesDivisaAbsorbed - returnsDivisaAbsorbed) : 0;
+    const netProfit = netBaseProfit + netDivisaAbsorbed;
     const netRevenue = salesRevenue - returnsRevenue;
     const netNoteIva = salesNoteIva - returnsNoteIva;
+    const differentialFund: DifferentialFundSummary | null = fundEnabled
+      ? buildDifferentialFundSummary({
+          salesBrechaUsd: salesBrecha,
+          returnsBrechaUsd: returnsBrecha,
+          salesDivisaDiscountUsd: salesDivisaAbsorbed,
+          returnsDivisaDiscountUsd: returnsDivisaAbsorbed,
+        })
+      : null;
+
     return {
       profitUsd: round2(netProfit),
       marginPct: netRevenue > 0 ? round2((netProfit / netRevenue) * 100) : 0,
       // Ganancia contando el IVA de las notas de entrega (criterio anterior del KPI)
       profitWithNoteIvaUsd: round2(netProfit + netNoteIva),
+      differentialFund,
     };
   }
 

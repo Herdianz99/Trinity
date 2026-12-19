@@ -44,6 +44,22 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 💱 Fondo diferencial (acumulador de brecha y ajuste por pago en divisa en KPI de Ganancia) (2026-12-19, Sesión 210) — ⏳ PENDIENTE DE DEPLOY
+- **Spec y plan:** `docs/superpowers/specs/2026-12-19-fondo-diferencial-brecha-design.md` y `docs/superpowers/plans/2026-12-19-fondo-diferencial-brecha.md`.
+- **BD (migración idempotente `20261219180000_differential_fund_divisa_discount`, espejada en `deploy/fix-schema.sql`):**
+  - `CompanyConfig.divisaDiscountPct DOUBLE PRECISION NOT NULL DEFAULT 0` (100% opt-in por empresa; `0` = apagado sin alterar cálculos ni UI en otras empresas).
+  - `InvoiceItem.bregaPct DOUBLE PRECISION` (nullable; snapshot de la brecha efectiva aplicada al facturar para preservar históricos ante cambios futuros de brecha).
+- **Motor puro y pruebas (`apps/api/src/common/brecha-fund.ts` + `brecha-fund.check.ts`, 11/11 OK):**
+  - `computeInvoiceDivisaShare()` (fracción pagada en divisa `0..1`, descontando vuelto con la misma fórmula de IGTF), `computeLineBrechaUsd()` (brecha en USD contenida en `costUsd`), `computeLineDivisaDiscountAbsorbedUsd()` (absorbe hasta `min(discountPct, divisaDiscountPct)` proporcional a `divisaShare`, incluso en artículos sin brecha; cualquier exceso como cashback o pago en Bs sigue descontándose de la ganancia), y `buildDifferentialFundSummary()` (neto de devoluciones NCV).
+- **API (`company-config`, `invoices`, `dashboard`, `reports`, `reports-pdf`):**
+  - `UpdateCompanyConfigDto` acepta `divisaDiscountPct` (`0..90`); `InvoicesService.create()`/`updateItems()` persisten `InvoiceItem.bregaPct`.
+  - `DashboardService.getProfit()` y `ReportsService.profitMargin()` comparten exactamente el mismo cálculo (optimizado: solo consulta `Payment` para las facturas con `discountPct > 0`, ~3% del total, y 0 consultas extra cuando `divisaDiscountPct === 0`), revirtiendo brecha y descuento divisa en devoluciones (NCV `POSTED` por `invoiceItemId` con respaldo por `productId`) y garantizando cuadre 1:1 al centavo. `ReportsPdfService.generateProfitMarginPdf()` agrega la línea resumen de `Fondo Diferencial`.
+- **Web (`/config`, `/dashboard`, `/reports/profit-margin`, `metrics-help.ts`):**
+  - Nuevo campo **Descuento por pago en divisa (%)** en `/config` junto a `Brecha global (%)`.
+  - En la tarjeta **Ganancia** del `/dashboard`, cuando está activo, muestra debajo de `Otros ingresos` la línea discreta `Fondo diferencial: $X` con tooltip de desglose (`Brecha generada` y `Desc. divisa`).
+  - En `/reports/profit-margin`, barra resumen de **Fondo diferencial** y subtítulo en `Ganancia Total`; ayuda actualizada en `metrics-help.ts`.
+- **Verificado en local:** `prisma generate` (v5.22.0), `brecha-fund.check.ts` (**11/11 OK**), `pricing.check.ts` (**14/14 OK**), `tsc --noEmit` en `apps/api` y `apps/web`, y `nest build` con 0 errores.
+
 ## 💰 Nómina v2: Descanso promediado + Domingo/Feriado + Selector v1/v2 (2026-12-18, Sesión 209) — ⏳ PENDIENTE DE DEPLOY
 - **Control de versión (`v1` clásica vs `v2` descanso promediado + domingo/feriado) sin afectar corridas actuales ni históricas:**
   - **BD (migración idempotente `20261218170000_payroll_calc_v2`, espejada en `deploy/fix-schema.sql`):**

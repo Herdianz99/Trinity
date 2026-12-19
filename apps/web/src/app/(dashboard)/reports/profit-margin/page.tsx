@@ -32,8 +32,16 @@ interface Totals {
   costUsd: number;
 }
 
+interface DifferentialFund {
+  generatedUsd: number;
+  divisaDiscountUsd: number;
+  netUsd: number;
+  divisaDiscountPct: number;
+}
+
 interface ProfitMarginReport {
   totals: Totals;
+  differentialFund: DifferentialFund | null;
   mostProfitable: { name: string; marginPct: number } | null;
   rows: MarginRow[];
 }
@@ -119,6 +127,7 @@ export default function ProfitMarginReportPage() {
           salesUsd: raw.totals?.totalSalesUsd ?? 0,
           costUsd: raw.totals?.totalCostUsd ?? 0,
         },
+        differentialFund: raw.differentialFund ?? null,
         mostProfitable: rows[0] ? { name: rows[0].name, marginPct: rows[0].marginPct } : null,
         rows,
       };
@@ -256,6 +265,11 @@ export default function ProfitMarginReportPage() {
                 <span className="text-xs text-slate-400 font-medium">Ganancia Total</span>
               </div>
               <p className="text-xl font-bold text-green-400 tabular-nums">${fmt(report.totals.profitUsd)}</p>
+              {report.differentialFund && report.differentialFund.divisaDiscountUsd > 0 && (
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Incluye +${fmt(report.differentialFund.divisaDiscountUsd)} desc. divisa
+                </p>
+              )}
             </div>
             <div className="bg-slate-800/50 border border-slate-700/40 rounded-xl p-4 border-t-2 border-t-blue-500">
               <div className="flex items-center gap-2 mb-2">
@@ -284,6 +298,43 @@ export default function ProfitMarginReportPage() {
               </div>
             )}
           </div>
+
+          {/* Fondo diferencial (solo visible cuando divisaDiscountPct > 0 en /config) */}
+          {report.differentialFund && (
+            <div className="bg-slate-800/40 border border-cyan-500/25 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2.5">
+                <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-cyan-300 uppercase tracking-wide">
+                    Fondo diferencial (tope divisa {report.differentialFund.divisaDiscountPct}%)
+                  </p>
+                  <p className="text-[11px] text-slate-400">
+                    Brecha acumulada menos descuentos por pago en divisa del período (neto de devoluciones)
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-6 text-sm tabular-nums">
+                <div>
+                  <span className="block text-[11px] text-slate-400">Generado</span>
+                  <span className="font-semibold text-slate-200">+${fmt(report.differentialFund.generatedUsd)}</span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-slate-400">Desc. divisa</span>
+                  <span className="font-semibold text-amber-300">-${fmt(report.differentialFund.divisaDiscountUsd)}</span>
+                </div>
+                <div className="pl-4 border-l border-slate-700/60">
+                  <span className="block text-[11px] text-slate-400">Saldo neto</span>
+                  <span
+                    className={`text-base font-bold ${
+                      report.differentialFund.netUsd >= 0 ? 'text-cyan-300' : 'text-rose-400'
+                    }`}
+                  >
+                    ${fmt(report.differentialFund.netUsd)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Chart */}
           {chartData.length > 0 && (

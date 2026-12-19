@@ -693,6 +693,7 @@ export class InvoicesService {
         discountPct,
         costUsd,
         costBs,
+        bregaPct,
         priceOverridden: resolved.comboRole === 'REWARD' ? false : resolved.priceOverridden,
         wasOnSale: product.isOnSale, // snapshot: el reporte de ofertas vendidas no depende de la marca actual
         comboId: resolved.comboId,
@@ -2064,6 +2065,7 @@ export class InvoicesService {
         discountPct,
         costUsd,
         costBs,
+        bregaPct,
         priceOverridden: resolved.comboRole === 'REWARD' ? false : resolved.priceOverridden,
         wasOnSale: product.isOnSale, // snapshot: el reporte de ofertas vendidas no depende de la marca actual
         comboId: resolved.comboId,

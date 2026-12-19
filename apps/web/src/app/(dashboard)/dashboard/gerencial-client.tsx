@@ -129,6 +129,11 @@ interface DashboardData {
     marginPct: number;
     withNoteIvaUsd: number;
     vsLastPeriod: number | null;
+    differentialFund?: {
+      generatedUsd: number;
+      divisaDiscountUsd: number;
+      netUsd: number;
+    } | null;
   };
   groupSales: {
     totalUsd: number;
@@ -415,7 +420,35 @@ export default function DashboardGerencialClient() {
               iconBg="bg-lime-500/15 text-lime-400"
               label="Ganancia"
               value={`$${fmt(data.profit.totalUsd)}`}
-              sub={<>Margen {fmt(data.profit.marginPct)}% · <span className="text-purple-300 font-semibold">Prom. ${fmt(data.sales.avgTicketUsd)}</span><span className="block mt-0.5 text-[11px] text-slate-500">Otros ingresos: <span className="text-lime-300/80 font-semibold">${fmt(data.profit.withNoteIvaUsd ?? data.profit.totalUsd)}</span></span></>}
+              sub={
+                <>
+                  Margen {fmt(data.profit.marginPct)}% ·{' '}
+                  <span className="text-purple-300 font-semibold">Prom. ${fmt(data.sales.avgTicketUsd)}</span>
+                  <span className="block mt-0.5 text-[11px] text-slate-500">
+                    Otros ingresos:{' '}
+                    <span className="text-lime-300/80 font-semibold">
+                      ${fmt(data.profit.withNoteIvaUsd ?? data.profit.totalUsd)}
+                    </span>
+                  </span>
+                  {data.profit.differentialFund && (
+                    <span
+                      className="block mt-0.5 text-[11px] text-slate-500"
+                      title={`Brecha generada: $${fmt(data.profit.differentialFund.generatedUsd)} · Desc. divisa: -$${fmt(data.profit.differentialFund.divisaDiscountUsd)}`}
+                    >
+                      Fondo diferencial:{' '}
+                      <span
+                        className={
+                          data.profit.differentialFund.netUsd >= 0
+                            ? 'text-cyan-300/85 font-semibold'
+                            : 'text-rose-400 font-semibold'
+                        }
+                      >
+                        ${fmt(data.profit.differentialFund.netUsd)}
+                      </span>
+                    </span>
+                  )}
+                </>
+              }
               change={data.profit.vsLastPeriod}
               positiveIsGood
               href={`/reports/profit-margin?from=${fromDate}&to=${toDate}`}

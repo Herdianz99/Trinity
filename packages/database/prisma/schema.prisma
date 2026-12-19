@@ -280,6 +280,8 @@ model CompanyConfig {
   phone                          String?
   email                          String?
   bregaGlobalPct                 Float    @default(0)
+  // Porcentaje maximo de descuento por pago en divisa que absorbe el Fondo diferencial (0 = apagado, opt-in).
+  divisaDiscountPct              Float    @default(0)
   allowedIps                     String   @default("")
   defaultGananciaPct             Float    @default(0)
   defaultGananciaMayorPct        Float    @default(0)
@@ -1674,6 +1676,8 @@ model InvoiceItem {
   discountPct           Float   @default(0)
   costUsd               Float   @default(0)
   costBs                Float   @default(0)
+  // Snapshot de la brecha efectiva (%) aplicada al facturar (0 = sin brecha; null = historico previo al deploy)
+  bregaPct              Float?
   priceOverridden       Boolean @default(false)
   returnedQty           Float   @default(0)
   // Snapshot de Product.isOnSale al facturar (reporte de articulos en oferta vendidos)
