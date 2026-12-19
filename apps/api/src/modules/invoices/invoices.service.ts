@@ -60,7 +60,7 @@ export class InvoicesService {
 
   /**
    * Valida si el usuario/empresa/caja pueden aplicar la opción "Quitar IVA" desde el POS.
-   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN,
+   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles SELLER/CASHIER/SUPERVISOR/ADMIN,
    * y únicamente cajas NO fiscales (Notas de Entrega).
    */
   private assertCanExcludeIva(
@@ -73,9 +73,14 @@ export class InvoicesService {
         'La opción "Quitar IVA" en el POS no está habilitada para esta empresa.',
       );
     }
-    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+    if (
+      user.role !== 'ADMIN' &&
+      user.role !== 'SUPERVISOR' &&
+      user.role !== 'CASHIER' &&
+      user.role !== 'SELLER'
+    ) {
       throw new ForbiddenException(
-        'Solo cajeros, supervisores o administradores pueden quitar el IVA en el POS.',
+        'Solo vendedores, cajeros, supervisores o administradores pueden quitar el IVA en el POS.',
       );
     }
     if (serie?.isFiscal) {
@@ -87,7 +92,7 @@ export class InvoicesService {
 
   /**
    * Valida si el usuario/empresa/caja pueden aplicar la opción "Agregar brecha" desde el POS.
-   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN,
+   * Reglas: opt-in en CompanyConfig.allowPosExcludeIva, roles SELLER/CASHIER/SUPERVISOR/ADMIN,
    * mutuamente excluyente con excludeIva, y únicamente cajas FISCALES.
    */
   private assertCanApplyBrecha(
@@ -101,9 +106,14 @@ export class InvoicesService {
         'La opción "Agregar brecha" en el POS no está habilitada para esta empresa.',
       );
     }
-    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+    if (
+      user.role !== 'ADMIN' &&
+      user.role !== 'SUPERVISOR' &&
+      user.role !== 'CASHIER' &&
+      user.role !== 'SELLER'
+    ) {
       throw new ForbiddenException(
-        'Solo cajeros, supervisores o administradores pueden agregar brecha en el POS.',
+        'Solo vendedores, cajeros, supervisores o administradores pueden agregar brecha en el POS.',
       );
     }
     if (excludeIva) {
@@ -114,6 +124,37 @@ export class InvoicesService {
     if (!serie?.isFiscal) {
       throw new BadRequestException(
         'No se puede aplicar "Agregar brecha" en una caja no fiscal. Usa una caja fiscal o desactiva "Agregar brecha".',
+      );
+    }
+  }
+
+  /**
+   * Candado de modo automático obligatorio cuando `CompanyConfig.allowPosExcludeIva` está activo:
+   * - Cajas fiscales: `applyBrecha` debe estar activo.
+   * - Cajas no fiscales (y no exentas): `excludeIva` debe estar activo.
+   * Únicamente un usuario `ADMIN` puede desactivarlo en una factura puntual.
+   * Los pedidos del portal (`CLIENT`) y tótem (`TOTEM`) quedan excluidos al crearse porque
+   * no eligen caja; el modo se aplica cuando el cajero los retoma en el POS.
+   */
+  private assertMandatoryPosPriceMode(
+    config: { allowPosExcludeIva?: boolean | null } | null,
+    user: { role: UserRole },
+    serie: { isFiscal?: boolean | null; isVatExempt?: boolean | null } | null | undefined,
+    excludeIva: boolean,
+    applyBrecha: boolean,
+  ) {
+    if (!config?.allowPosExcludeIva || !serie) return;
+    if (user.role === 'ADMIN') return;
+    if (user.role !== 'CASHIER' && user.role !== 'SUPERVISOR' && user.role !== 'SELLER') return;
+
+    if (serie.isFiscal && !applyBrecha) {
+      throw new ForbiddenException(
+        'En cajas fiscales "Agregar brecha" es obligatorio; solo un administrador puede desactivarlo. Si es una pre-factura anterior, retómala en el POS para actualizar los precios.',
+      );
+    }
+    if (!serie.isFiscal && !serie.isVatExempt && !excludeIva) {
+      throw new ForbiddenException(
+        'En cajas no fiscales "Quitar IVA" es obligatorio; solo un administrador puede desactivarlo. Si es una pre-factura anterior, retómala en el POS para actualizar los precios.',
       );
     }
   }
@@ -545,6 +586,9 @@ export class InvoicesService {
       }
     }
 
+    const excludeIva = !!dto.excludeIva;
+    const applyBrecha = !!dto.applyBrecha;
+
     // Determine cash register
     let cashRegisterId = dto.cashRegisterId;
     if (!cashRegisterId) {
@@ -554,10 +598,22 @@ export class InvoicesService {
       if (session) {
         cashRegisterId = session.cashRegisterId;
       } else {
-        // Use first active register for sellers creating pre-invoices
-        const defaultRegister = await this.prisma.cashRegister.findFirst({
-          where: { isActive: true },
-        });
+        // Use matching active register for sellers/admins creating pre-invoices without a register selected
+        let defaultRegister = null;
+        if (excludeIva) {
+          defaultRegister = await this.prisma.cashRegister.findFirst({
+            where: { isActive: true, serie: { isFiscal: false } },
+          });
+        } else if (applyBrecha) {
+          defaultRegister = await this.prisma.cashRegister.findFirst({
+            where: { isActive: true, serie: { isFiscal: true } },
+          });
+        }
+        if (!defaultRegister) {
+          defaultRegister = await this.prisma.cashRegister.findFirst({
+            where: { isActive: true },
+          });
+        }
         if (!defaultRegister) {
           throw new BadRequestException('No hay cajas registradoras disponibles');
         }
@@ -582,9 +638,7 @@ export class InvoicesService {
       sellerId = dto.sellerId || userSeller?.id || null;
     }
 
-    const excludeIva = !!dto.excludeIva;
-    const applyBrecha = !!dto.applyBrecha;
-    if (excludeIva || applyBrecha) {
+    if (excludeIva || applyBrecha || config?.allowPosExcludeIva) {
       const registerSerie = await this.prisma.serie.findUnique({
         where: { cashRegisterId },
         select: { isFiscal: true, isVatExempt: true },
@@ -595,6 +649,7 @@ export class InvoicesService {
       if (applyBrecha) {
         this.assertCanApplyBrecha(config, user, registerSerie, excludeIva);
       }
+      this.assertMandatoryPosPriceMode(config, user, registerSerie, excludeIva, applyBrecha);
     }
 
     // Fetch products and calculate totals
@@ -1143,6 +1198,7 @@ export class InvoicesService {
     if (invoice.applyBrecha) {
       this.assertCanApplyBrecha(config, user, paymentSerie, invoice.excludeIva);
     }
+    this.assertMandatoryPosPriceMode(config, user, paymentSerie, invoice.excludeIva, invoice.applyBrecha);
 
     // If payment serie is VAT exempt, calculate effective totals without IVA
     let effectiveTotalUsd = invoice.totalUsd;
@@ -1972,6 +2028,7 @@ export class InvoicesService {
     if (nextApplyBrecha) {
       this.assertCanApplyBrecha(config, user, invoiceSerie, nextExcludeIva);
     }
+    this.assertMandatoryPosPriceMode(config, user, invoiceSerie, nextExcludeIva, nextApplyBrecha);
 
     // Fetch products and calculate totals
     const productIds = dto.items.map((i) => i.productId);

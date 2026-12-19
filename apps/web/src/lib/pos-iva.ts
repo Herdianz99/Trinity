@@ -33,9 +33,14 @@ export function netToInternalPriceWithIva(netPrice: number, ivaType: string): nu
   return Number((netPrice * (1 + rate)).toFixed(6));
 }
 
-/** Roles autorizados para usar "Quitar IVA" y "Agregar brecha" en el POS cuando la empresa lo habilita. */
+/** Roles en los que aplica el modo automático "Quitar IVA" / "Agregar brecha" cuando la empresa lo habilita. */
 export function canRoleExcludeIva(role: string): boolean {
-  return role === 'ADMIN' || role === 'SUPERVISOR' || role === 'CASHIER';
+  return role === 'ADMIN' || role === 'SUPERVISOR' || role === 'CASHIER' || role === 'SELLER';
+}
+
+/** Únicamente ADMIN puede desactivar manualmente "Quitar IVA" o "Agregar brecha" en una factura puntual. */
+export function canRoleTogglePosPriceMode(role: string): boolean {
+  return role === 'ADMIN';
 }
 
 export interface CategoryBregaNode {

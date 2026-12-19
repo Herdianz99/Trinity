@@ -121,11 +121,16 @@ export class QuotationsService {
             : 'La opción "Quitar IVA" no está habilitada para esta empresa.',
         );
       }
-      if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR' && user.role !== 'CASHIER') {
+      if (
+        user.role !== 'ADMIN' &&
+        user.role !== 'SUPERVISOR' &&
+        user.role !== 'CASHIER' &&
+        user.role !== 'SELLER'
+      ) {
         throw new ForbiddenException(
           applyBrecha
-            ? 'Solo cajeros, supervisores o administradores pueden agregar brecha.'
-            : 'Solo cajeros, supervisores o administradores pueden quitar el IVA.',
+            ? 'Solo vendedores, cajeros, supervisores o administradores pueden agregar brecha.'
+            : 'Solo vendedores, cajeros, supervisores o administradores pueden quitar el IVA.',
         );
       }
     }

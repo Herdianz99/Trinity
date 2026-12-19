@@ -48,6 +48,7 @@ import {
   stripIvaUnitPrice,
   netToInternalPriceWithIva,
   canRoleExcludeIva,
+  canRoleTogglePosPriceMode,
   buildCategoryBregaLookup,
   computePosForcedBregaPrice,
 } from '@/lib/pos-iva';
@@ -630,10 +631,10 @@ export default function POSPage() {
   // Descuento en lote (mismo % a todas las lineas del carrito)
   const [bulkDiscount, setBulkDiscount] = useState('');
 
-  // Quitar IVA (cajas no fiscales) y Agregar brecha (cajas fiscales) en el POS
-  // (opt-in compartido CompanyConfig.allowPosExcludeIva, roles CASHIER/SUPERVISOR/ADMIN)
-  const [excludeIva, setExcludeIva] = useState(false);
-  const [applyBrecha, setApplyBrecha] = useState(false);
+  // Modo automático "Quitar IVA" (cajas no fiscales) y "Agregar brecha" (cajas fiscales) en el POS
+  // (opt-in compartido CompanyConfig.allowPosExcludeIva). Siempre activo por defecto;
+  // únicamente un usuario ADMIN puede desactivarlo en una factura puntual.
+  const [adminDisabledPriceMode, setAdminDisabledPriceMode] = useState(false);
   const [categoryBregaMap, setCategoryBregaMap] = useState<Map<string, number>>(() => new Map());
 
   // Client modal state
@@ -1041,8 +1042,7 @@ export default function POSPage() {
 
   const clearCart = useCallback(() => {
     setCartState({ items: [], appliedCombos: [], suggestions: [] });
-    setExcludeIva(false);
-    setApplyBrecha(false);
+    setAdminDisabledPriceMode(false);
   }, []);
 
   // Re-evaluar carrito automáticamente si cambia la configuración de combos o el cliente (isGroupCompany)
@@ -1243,27 +1243,14 @@ export default function POSPage() {
     setSelectedCashRegister(cr);
     localStorage.setItem('selectedCashRegisterId', cr.id);
     setShowCashModal(false);
-    if (cr?.serie?.isFiscal && excludeIva) {
-      setExcludeIva(false);
-      setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
-    }
-    if (!cr?.serie?.isFiscal && applyBrecha) {
-      setApplyBrecha(false);
-      setMessage({ type: 'error', text: 'Se desactivó "Agregar brecha" porque la caja seleccionada no es fiscal.' });
-    }
+    // Al cambiar de caja, reactivar el modo automático correspondiente (fiscal -> brecha, no fiscal -> sin IVA)
+    setAdminDisabledPriceMode(false);
   }
 
-  // Si cambia la caja seleccionada, apagar automáticamente el ajuste incompatible (fiscal vs no fiscal).
+  // Si cambia la caja seleccionada, restaurar el modo automático correspondiente a la nueva caja.
   useEffect(() => {
-    if (excludeIva && selectedCashRegister?.serie?.isFiscal) {
-      setExcludeIva(false);
-      setMessage({ type: 'error', text: 'Se desactivó "Quitar IVA" porque la caja seleccionada es fiscal.' });
-    }
-    if (applyBrecha && selectedCashRegister && !selectedCashRegister.serie?.isFiscal) {
-      setApplyBrecha(false);
-      setMessage({ type: 'error', text: 'Se desactivó "Agregar brecha" porque la caja seleccionada no es fiscal.' });
-    }
-  }, [excludeIva, applyBrecha, selectedCashRegister?.id, selectedCashRegister?.serie?.isFiscal]);
+    setAdminDisabledPriceMode(false);
+  }, [selectedCashRegister?.id]);
 
   async function openCashSession(cashRegisterId: string) {
     try {
@@ -1301,8 +1288,21 @@ export default function POSPage() {
           setExistingInvoiceId(data.id);
           const wasExcludeIva = !!data.excludeIva;
           const wasApplyBrecha = !!data.applyBrecha;
-          setExcludeIva(wasExcludeIva);
-          setApplyBrecha(wasApplyBrecha);
+          // Solo ADMIN conserva una excepción manual si la pre-factura venía sin el ajuste de la caja actual;
+          // para los demás roles siempre se aplica el modo automático de la caja seleccionada.
+          if (canRoleTogglePosPriceMode(userRole)) {
+            const isFiscalReg = selectedCashRegister?.serie?.isFiscal === true;
+            const isExemptReg = selectedCashRegister?.serie?.isVatExempt === true;
+            if (isFiscalReg) {
+              setAdminDisabledPriceMode(!wasApplyBrecha && !wasExcludeIva);
+            } else if (!isExemptReg) {
+              setAdminDisabledPriceMode(!wasExcludeIva && !wasApplyBrecha);
+            } else {
+              setAdminDisabledPriceMode(false);
+            }
+          } else {
+            setAdminDisabledPriceMode(false);
+          }
           const loadedItems: CartItem[] = data.items.map((item: any, idx: number) => {
             const catalogIvaType = item.productIvaType || item.ivaType || 'GENERAL';
             const storedIvaRate = IVA_RATES[item.ivaType] || 0;
@@ -1891,10 +1891,12 @@ export default function POSPage() {
   const bregaGlobalPct = Number(companyConfig?.bregaGlobalPct || 0);
   const canUsePosPriceMode =
     !!companyConfig?.allowPosExcludeIva && canRoleExcludeIva(userRole);
+  const canTogglePosPriceMode = canRoleTogglePosPriceMode(userRole);
   const showExcludeIvaToggle = canUsePosPriceMode && !serieIsFiscal && !serieIsVatExempt;
   const showApplyBrechaToggle = canUsePosPriceMode && serieIsFiscal;
-  const isExcludeIvaActive = showExcludeIvaToggle && excludeIva;
-  const isApplyBrechaActive = showApplyBrechaToggle && applyBrecha;
+  const effectiveAdminOverrideOff = canTogglePosPriceMode && adminDisabledPriceMode;
+  const isExcludeIvaActive = showExcludeIvaToggle && !effectiveAdminOverrideOff;
+  const isApplyBrechaActive = showApplyBrechaToggle && !effectiveAdminOverrideOff;
   const effectiveNoIva = serieIsVatExempt || isExcludeIvaActive;
 
   const computeItemForcedBrega = (item: CartItem, basePriceOverride?: number) => {
@@ -1973,10 +1975,10 @@ export default function POSPage() {
   const totalUsd = subtotalUsd + totalIva;
   const totalBs = Math.round((subtotalBsAccum + ivaBsAccum) * 100) / 100;
 
-  // Interruptor contextual en cabecera del carrito (opt-in CompanyConfig.allowPosExcludeIva,
-  // solo CASHIER/SUPERVISOR/ADMIN):
-  // - Caja NO fiscal (no exenta): "Quitar IVA"
-  // - Caja FISCAL: "Agregar brecha" (calcula artículos sin brecha como si llevaran brecha)
+  // Control contextual en cabecera del carrito (opt-in CompanyConfig.allowPosExcludeIva):
+  // - Caja NO fiscal (no exenta): "Quitar IVA" activo automáticamente
+  // - Caja FISCAL: "Agregar brecha" activo automáticamente
+  // - Únicamente ADMIN puede desactivarlo en una factura puntual; los demás roles lo ven bloqueado.
   const renderExcludeIvaToggle = (compact = false) => {
     if (showApplyBrechaToggle) {
       return (
@@ -1985,17 +1987,22 @@ export default function POSPage() {
             type="button"
             role="switch"
             aria-checked={isApplyBrechaActive}
+            disabled={!canTogglePosPriceMode}
             onClick={() => {
-              setApplyBrecha(prev => !prev);
-              setExcludeIva(false);
+              if (!canTogglePosPriceMode) return;
+              setAdminDisabledPriceMode(prev => !prev);
               setEditingPriceItemId(null);
             }}
             title={
-              isApplyBrechaActive
-                ? 'Haz clic para volver a los precios originales del catálogo'
-                : 'Calcula los artículos sin brecha como si tuvieran brecha (caja fiscal)'
+              !canTogglePosPriceMode
+                ? 'Activo automáticamente en cajas fiscales · Solo un administrador puede desactivarlo'
+                : isApplyBrechaActive
+                  ? 'Haz clic para desactivar la brecha adicional solo en esta factura (Admin)'
+                  : 'Haz clic para reactivar "Agregar brecha" en esta factura'
             }
             className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-all ${
+              !canTogglePosPriceMode ? 'cursor-default' : ''
+            } ${
               isApplyBrechaActive
                 ? 'bg-sky-500/15 border-sky-500/50 text-sky-200 shadow-sm shadow-sky-500/10'
                 : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-sky-500/40 hover:bg-slate-800'
@@ -2003,7 +2010,7 @@ export default function POSPage() {
           >
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-semibold">
-                <span>{isApplyBrechaActive ? 'Brecha activa' : 'Agregar brecha'}</span>
+                <span>{isApplyBrechaActive ? 'Brecha activa' : 'Agregar brecha (desactivado)'}</span>
                 {bregaGlobalPct > 0 && (
                   <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full border ${
                     isApplyBrechaActive
@@ -2015,26 +2022,34 @@ export default function POSPage() {
                 )}
               </div>
               <p className={`text-[10px] leading-tight mt-0.5 ${isApplyBrechaActive ? 'text-sky-300/80' : 'text-slate-500'}`}>
-                {isApplyBrechaActive
+                {!canTogglePosPriceMode
                   ? brechaAffectedCount > 0
-                    ? `Brecha aplicada a ${brechaAffectedCount} ${brechaAffectedCount === 1 ? 'artículo' : 'artículos'} sin brecha (los que ya tienen no se duplican)`
-                    : 'Activo · Ningún artículo del carrito requería brecha adicional'
-                  : bregaGlobalPct > 0
-                    ? `Aplica brecha (${bregaGlobalPct}% global o de categoría) a artículos sin brecha`
-                    : 'Aplica brecha de categoría a artículos sin brecha (global en 0%)'}
+                    ? `Automático · Aplicada a ${brechaAffectedCount} ${brechaAffectedCount === 1 ? 'artículo' : 'artículos'} sin brecha (solo Admin puede desactivar)`
+                    : 'Automático en caja fiscal · Solo Admin puede desactivar'
+                  : isApplyBrechaActive
+                    ? brechaAffectedCount > 0
+                      ? `Brecha aplicada a ${brechaAffectedCount} ${brechaAffectedCount === 1 ? 'artículo' : 'artículos'} sin brecha (los que ya tienen no se duplican)`
+                      : 'Activo automáticamente · Ningún artículo del carrito requería brecha adicional'
+                    : 'Desactivado manualmente por Admin para esta factura'}
               </p>
             </div>
-            <span
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                isApplyBrechaActive ? 'bg-sky-500' : 'bg-slate-600'
-              }`}
-            >
+            {canTogglePosPriceMode ? (
               <span
-                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                  isApplyBrechaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  isApplyBrechaActive ? 'bg-sky-500' : 'bg-slate-600'
                 }`}
-              />
-            </span>
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    isApplyBrechaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                  }`}
+                />
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 shrink-0 px-2 py-0.5 rounded-full bg-sky-500/20 border border-sky-400/40 text-[10px] font-semibold text-sky-200">
+                <Lock size={10} /> Auto
+              </span>
+            )}
           </button>
         </div>
       );
@@ -2047,17 +2062,22 @@ export default function POSPage() {
           type="button"
           role="switch"
           aria-checked={isExcludeIvaActive}
+          disabled={!canTogglePosPriceMode}
           onClick={() => {
-            setExcludeIva(prev => !prev);
-            setApplyBrecha(false);
+            if (!canTogglePosPriceMode) return;
+            setAdminDisabledPriceMode(prev => !prev);
             setEditingPriceItemId(null);
           }}
           title={
-            isExcludeIvaActive
-              ? 'Haz clic para volver a los precios con IVA'
-              : 'Quita el IVA a todos los artículos del carrito antes de facturar'
+            !canTogglePosPriceMode
+              ? 'Activo automáticamente en cajas no fiscales · Solo un administrador puede desactivarlo'
+              : isExcludeIvaActive
+                ? 'Haz clic para volver a los precios con IVA solo en esta factura (Admin)'
+                : 'Haz clic para reactivar "Quitar IVA" en esta factura'
           }
           className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-left transition-all ${
+            !canTogglePosPriceMode ? 'cursor-default' : ''
+          } ${
             isExcludeIvaActive
               ? 'bg-amber-500/15 border-amber-500/50 text-amber-200 shadow-sm shadow-amber-500/10'
               : 'bg-slate-800/60 border-slate-700/70 text-slate-300 hover:border-amber-500/40 hover:bg-slate-800'
@@ -2065,25 +2085,33 @@ export default function POSPage() {
         >
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-xs font-semibold">
-              <span>{isExcludeIvaActive ? 'Sin IVA activo' : 'Quitar IVA'}</span>
+              <span>{isExcludeIvaActive ? 'Sin IVA activo' : 'Quitar IVA (desactivado)'}</span>
             </div>
             <p className={`text-[10px] leading-tight mt-0.5 ${isExcludeIvaActive ? 'text-amber-300/80' : 'text-slate-500'}`}>
-              {isExcludeIvaActive
-                ? 'Precios netos sin IVA · Factura exenta ($0,00 IVA)'
-                : 'Descuenta el IVA a todos los artículos del carrito'}
+              {!canTogglePosPriceMode
+                ? 'Automático · Precios netos sin IVA ($0,00 IVA · solo Admin puede desactivar)'
+                : isExcludeIvaActive
+                  ? 'Precios netos sin IVA · Factura exenta ($0,00 IVA)'
+                  : 'Desactivado manualmente por Admin para esta factura'}
             </p>
           </div>
-          <span
-            className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-              isExcludeIvaActive ? 'bg-amber-500' : 'bg-slate-600'
-            }`}
-          >
+          {canTogglePosPriceMode ? (
             <span
-              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                isExcludeIvaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                isExcludeIvaActive ? 'bg-amber-500' : 'bg-slate-600'
               }`}
-            />
-          </span>
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                  isExcludeIvaActive ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                }`}
+              />
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 shrink-0 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/40 text-[10px] font-semibold text-amber-200">
+              <Lock size={10} /> Auto
+            </span>
+          )}
         </button>
       </div>
     );
@@ -2862,17 +2890,28 @@ export default function POSPage() {
           comboOriginalPriceUsd: item.comboOriginalPriceUsd ?? null,
         };
       });
-      if (wasExcludeIva && selectedCashRegister?.serie?.isFiscal) {
-        setExcludeIva(false);
-        setMessage({ type: 'error', text: 'Esta pre-factura estaba marcada "Sin IVA", pero la caja actual es fiscal. Se restauró con IVA.' });
+      if (canRoleTogglePosPriceMode(userRole)) {
+        const isFiscalReg = selectedCashRegister?.serie?.isFiscal === true;
+        const isExemptReg = selectedCashRegister?.serie?.isVatExempt === true;
+        if (isFiscalReg) {
+          if (wasExcludeIva) {
+            setAdminDisabledPriceMode(false);
+            setMessage({ type: 'error', text: 'Esta pre-factura estaba "Sin IVA", pero la caja actual es fiscal. Se activó "Agregar brecha" automáticamente.' });
+          } else {
+            setAdminDisabledPriceMode(!wasApplyBrecha);
+          }
+        } else if (!isExemptReg) {
+          if (wasApplyBrecha) {
+            setAdminDisabledPriceMode(false);
+            setMessage({ type: 'error', text: 'Esta pre-factura estaba con "Agregar brecha", pero la caja actual no es fiscal. Se activó "Quitar IVA" automáticamente.' });
+          } else {
+            setAdminDisabledPriceMode(!wasExcludeIva);
+          }
+        } else {
+          setAdminDisabledPriceMode(false);
+        }
       } else {
-        setExcludeIva(wasExcludeIva);
-      }
-      if (wasApplyBrecha && selectedCashRegister && !selectedCashRegister.serie?.isFiscal) {
-        setApplyBrecha(false);
-        setMessage({ type: 'error', text: 'Esta pre-factura estaba marcada "Agregar brecha", pero la caja actual no es fiscal. Se restauró sin brecha adicional.' });
-      } else {
-        setApplyBrecha(wasApplyBrecha);
+        setAdminDisabledPriceMode(false);
       }
       const nextIsGroup = !!fullInvoice.customer?.isGroupCompany;
       if (fullInvoice.customer) {
