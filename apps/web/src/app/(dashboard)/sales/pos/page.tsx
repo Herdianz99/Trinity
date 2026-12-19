@@ -170,6 +170,77 @@ function roundQty2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/**
+ * Input de descuento (%) por línea del carrito.
+ * Mantiene texto local mientras está enfocado para poder escribir varios dígitos y decimales
+ * (ej. "10", "12.5", "0.5") sin perder el foco ni borrar el punto decimal.
+ */
+function LineDiscountInput({
+  value,
+  disabled,
+  onChangePct,
+  onExceedMax,
+}: {
+  value: number;
+  disabled?: boolean;
+  onChangePct: (pct: number) => void;
+  onExceedMax: () => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  const [draft, setDraft] = useState(value ? String(value) : '');
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(value ? String(value) : '');
+    }
+  }, [value, focused]);
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      value={disabled ? '' : (focused ? draft : (value ? String(value) : ''))}
+      disabled={disabled}
+      onFocus={(e) => {
+        setFocused(true);
+        setDraft(value ? String(value) : '');
+        e.currentTarget.select();
+      }}
+      onBlur={() => {
+        setFocused(false);
+        setDraft(value ? String(value) : '');
+      }}
+      onChange={(e) => {
+        if (disabled) return;
+        const raw = e.target.value.replace(',', '.');
+        // Permitir vacío o dígitos con un solo punto decimal
+        if (raw !== '' && !/^\d*\.?\d*$/.test(raw)) return;
+        if (raw === '' || raw === '.') {
+          setDraft(raw);
+          onChangePct(0);
+          return;
+        }
+        const v = parseFloat(raw);
+        if (isNaN(v)) {
+          setDraft(raw);
+          onChangePct(0);
+          return;
+        }
+        if (v > 90) {
+          onExceedMax();
+          setDraft('90');
+          onChangePct(90);
+          return;
+        }
+        setDraft(raw);
+        onChangePct(Math.max(0, v));
+      }}
+      placeholder="0"
+      className={`w-12 px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-orange-400 text-right focus:outline-none focus:border-orange-500/50 ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
+    />
+  );
+}
+
 function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEvalState {
   const validItems = rawItems.filter((i) => i.quantity > 0);
   if (validItems.length === 0) {
@@ -183,8 +254,8 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
 
     for (const item of validItems) {
       const isManual = item.priceOverridden || (item.discountPct || 0) > 0;
+      const prefix = `${item.productId}::LINE::none`;
       if (isManual) {
-        const prefix = `${item.productId}::MANUAL::none`;
         const seq = (seqByPrefix.get(prefix) ?? 0) + 1;
         seqByPrefix.set(prefix, seq);
         ordered.push({
@@ -204,9 +275,11 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
           if (!existing.categoryId && item.categoryId) existing.categoryId = item.categoryId;
           if (!existing.brandId && item.brandId) existing.brandId = item.brandId;
         } else {
+          const seq = (seqByPrefix.get(prefix) ?? 0) + 1;
+          seqByPrefix.set(prefix, seq);
           const clean: CartItem = {
             ...item,
-            lineKey: `${item.productId}::NORMAL::none::1`,
+            lineKey: `${prefix}::${seq}`,
             unitPrice: item.originalPrice,
             priceOverridden: false,
             discountPct: 0,
@@ -290,8 +363,7 @@ function recomputeCartCombos(rawItems: CartItem[], opts: ComboEvalOpts): CartEva
   const seqByPrefix = new Map<string, number>();
   const nextItems: CartItem[] = result.resolvedItems.map((r) => {
     const meta = metaByProduct.get(r.productId)!;
-    const isManual = r.priceOverridden || (r.discountPct || 0) > 0;
-    const roleTag = r.comboRole ?? (isManual ? 'MANUAL' : 'NORMAL');
+    const roleTag = r.comboRole ?? 'LINE';
     const prefix = `${r.productId}::${roleTag}::${r.comboId ?? 'none'}`;
     const seq = (seqByPrefix.get(prefix) ?? 0) + 1;
     seqByPrefix.set(prefix, seq);
@@ -5332,22 +5404,14 @@ export default function POSPage() {
                       title={isReward ? 'Precio promocional de combo — no admite descuento adicional' : undefined}
                     >
                       <Percent size={10} className={isReward ? 'text-slate-700' : 'text-slate-600'} />
-                      <input
-                        type="number"
-                        value={isReward ? '' : (item.discountPct || '')}
+                      <LineDiscountInput
+                        value={isReward ? 0 : (item.discountPct || 0)}
                         disabled={isReward}
-                        onChange={e => {
+                        onExceedMax={() => setMessage({ type: 'error', text: 'El descuento maximo permitido es 90%.' })}
+                        onChangePct={(pct) => {
                           if (isReward) return;
-                          const v = parseFloat(e.target.value);
-                          if (v > 90) setMessage({ type: 'error', text: 'El descuento maximo permitido es 90%.' });
-                          const pct = isNaN(v) ? 0 : Math.min(90, Math.max(0, v));
                           applyCartUpdate(prev => prev.map(c => c.lineKey === item.lineKey ? { ...c, discountPct: pct } : c));
                         }}
-                        placeholder="0"
-                        className={`w-12 px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] text-orange-400 text-right focus:outline-none focus:border-orange-500/50 ${isReward ? 'opacity-40 cursor-not-allowed' : ''}`}
-                        step="0.5"
-                        min="0"
-                        max="90"
                       />
                     </div>
                     {item.discountPct > 0 && !isReward && (

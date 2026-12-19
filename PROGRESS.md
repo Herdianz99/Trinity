@@ -58,6 +58,7 @@
   - Nuevo campo **Descuento por pago en divisa (%)** en `/config` junto a `Brecha global (%)`.
   - En la tarjeta **Ganancia** del `/dashboard`, cuando está activo, muestra debajo de `Otros ingresos` la línea discreta `Fondo diferencial: $X` con tooltip de desglose (`Brecha generada` y `Desc. divisa`).
   - En `/reports/profit-margin`, barra resumen de **Fondo diferencial** y subtítulo en `Ganancia Total`; ayuda actualizada en `metrics-help.ts`.
+- **Fix POS — campo de descuento por línea (`apps/web/src/app/(dashboard)/sales/pos/page.tsx`):** estabilizado `lineKey` en `recomputeCartCombos` (`::LINE::` en lugar de cambiar entre `::NORMAL::` y `::MANUAL::` al pasar de `0%` a `> 0%`, lo que desmontaba la fila y quitaba el foco al escribir el primer dígito) y nuevo componente `LineDiscountInput` con estado de texto local para escribir múltiples dígitos y decimales (ej. `10`, `12.5`, `0.5`) sin perder el foco.
 - **Verificado en local:** `prisma generate` (v5.22.0), `brecha-fund.check.ts` (**11/11 OK**), `pricing.check.ts` (**14/14 OK**), `tsc --noEmit` en `apps/api` y `apps/web`, y `nest build` con 0 errores.
 
 ## 💰 Nómina v2: Descanso promediado + Domingo/Feriado + Selector v1/v2 (2026-12-18, Sesión 209) — ⏳ PENDIENTE DE DEPLOY
