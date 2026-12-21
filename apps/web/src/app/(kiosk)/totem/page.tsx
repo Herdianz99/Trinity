@@ -1,10 +1,12 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Mic, ShoppingBag, UserRound } from 'lucide-react';
+import { Loader2, Mic, ScanBarcode, ShoppingBag, UserRound } from 'lucide-react';
 import CloverAvatar, { CloverState } from './clover-avatar';
 import ProductCarousel, { TotemCard } from './product-carousel';
+import TotemProductModal from './product-modal';
 import TotemOrderSheet, { TotemCartItem, TotemOrderReceipt } from './order-sheet';
 import { useVoice } from './use-voice';
+import { useTotemScanner } from './use-totem-scanner';
 import { textForSpeech } from '@/lib/kiosk-speech';
 import AttractLoop, { TotemPlaylist, buildSequence } from './attract-loop';
 import { jsHeapMb, reportBoot, reportDiag } from './totem-diagnostics';
@@ -46,6 +48,13 @@ export default function TotemPage() {
   const orderModalRef = useRef(false);
   orderModalRef.current = orderOpen;
   const [addedNotice, setAddedNotice] = useState<string | null>(null);
+  const [scannedCard, setScannedCard] = useState<TotemCard | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [scanRate, setScanRate] = useState<number | null>(null);
+  const scannedModalRef = useRef(false);
+  scannedModalRef.current = scannedCard !== null || scanning;
+  const scanSeqRef = useRef(0);
   const [sellerCalled, setSellerCalled] = useState(false);
   const [sellerName, setSellerName] = useState<string | null>(null); // primer nombre del vendedor que tocó "Voy yo"
   const stateRef = useRef<CloverState>('idle');
@@ -69,7 +78,7 @@ export default function TotemPage() {
   const reset = useCallback(() => {
     stopSpeaking();
     convId.current = null;
-    setHeard(''); setAnswer(GREETING); setCards([]); setCart([]); setOrderOpen(false); setAddedNotice(null); setSellerCalled(false); setSellerName(null); go('idle');
+    setHeard(''); setAnswer(GREETING); setCards([]); setCart([]); setOrderOpen(false); setAddedNotice(null); setScannedCard(null); setScanning(false); setScanNotice(null); setSellerCalled(false); setSellerName(null); go('idle');
   }, [stopSpeaking]);
   const touch = useCallback(() => {
     clearTimeout(idleTimer.current);
@@ -108,7 +117,7 @@ export default function TotemPage() {
   useEffect(() => {
     if (attract || !playlist || buildSequence(playlist).length === 0) return;
     const t = setInterval(() => {
-      if (stateRef.current !== 'idle' || voicePanelRef.current || productModalRef.current || orderModalRef.current) {
+      if (stateRef.current !== 'idle' || voicePanelRef.current || productModalRef.current || scannedModalRef.current || orderModalRef.current) {
         lastActivity.current = Date.now();
         return;
       }
@@ -129,13 +138,73 @@ export default function TotemPage() {
   }, [touch]);
 
   const allowOrdering = Boolean(playlist?.allowOrdering);
-  const exchangeRate = playlist?.exchangeRate ?? null;
+  const exchangeRate = playlist?.exchangeRate ?? scanRate ?? null;
 
   useEffect(() => {
     if (!addedNotice) return;
     const t = setTimeout(() => setAddedNotice(null), 2800);
     return () => clearTimeout(t);
   }, [addedNotice]);
+
+  useEffect(() => {
+    if (!scanNotice) return;
+    const t = setTimeout(() => setScanNotice(null), 6000);
+    return () => clearTimeout(t);
+  }, [scanNotice]);
+
+  // Escaneo físico de código de barras (funciona tanto en el carrusel de publicidad como en la pantalla principal).
+  const handleBarcodeScan = useCallback(
+    async (code: string) => {
+      const seq = ++scanSeqRef.current;
+      stopSpeaking();
+      setAttract(false);
+      setOrderOpen(false);
+      setScanNotice(null);
+      setScanning(true);
+      lastActivity.current = Date.now();
+      touch();
+
+      try {
+        const res = await fetch(`/api/proxy/totem/scan?code=${encodeURIComponent(code)}`);
+        if (seq !== scanSeqRef.current) return;
+        if (!res.ok) throw new Error('scan_error');
+        const data = await res.json();
+        if (seq !== scanSeqRef.current) return;
+
+        if (!data?.found || !data?.product) {
+          setScannedCard(null);
+          setScanNotice(`No encontramos el código «${code}». Consulta con un vendedor.`);
+          setAnswer(`No encontré ningún producto con el código ${code}. Si quieres, puedes llamar a un vendedor.`);
+          return;
+        }
+
+        const card: TotemCard = data.product;
+        if (typeof data.exchangeRate === 'number' && data.exchangeRate > 0) {
+          setScanRate(data.exchangeRate);
+        }
+        setCards((prev) => [card, ...prev.filter((c) => c.code !== card.code)].slice(0, 8));
+        setScannedCard(card);
+        setAnswer(
+          card.available && typeof card.priceUsd === 'number'
+            ? `${card.name}: $${card.priceUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BCV.`
+            : `${card.name}: actualmente agotado.`,
+        );
+      } catch {
+        if (seq !== scanSeqRef.current) return;
+        setScannedCard(null);
+        setScanNotice('No pudimos consultar el código en este momento. Intenta de nuevo o llama a un vendedor.');
+      } finally {
+        if (seq === scanSeqRef.current) {
+          setScanning(false);
+          lastActivity.current = Date.now();
+          touch();
+        }
+      }
+    },
+    [stopSpeaking, touch],
+  );
+
+  useTotemScanner(handleBarcodeScan, { enabled: !voicePanel });
 
   const cartQuantities = useMemo(() => {
     const map: Record<string, number> = {};
@@ -440,6 +509,13 @@ export default function TotemPage() {
         </div>
       ) : null}
 
+      {scanNotice ? (
+        <div className="mt-3 flex items-center gap-2.5 rounded-2xl bg-amber-500/20 px-5 py-3 text-center text-[clamp(1rem,2.2vw,1.5rem)] font-bold text-amber-100 ring-1 ring-amber-400/50 animate-[card-in_.2s_ease-out_both]">
+          <ScanBarcode className="h-6 w-6 shrink-0 text-amber-300" />
+          <span>{scanNotice}</span>
+        </div>
+      ) : null}
+
       <div className="mt-auto flex w-full flex-col items-center gap-4 pt-5">
         {allowOrdering && cart.length > 0 ? (
           <button
@@ -502,6 +578,33 @@ export default function TotemPage() {
           <UserRound className="h-6 w-6" /> Llamar a un vendedor
         </button>
       </div>
+
+      {/* Overlay breve mientras consulta el código escaneado */}
+      {scanning ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040d21]/75 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-4 rounded-3xl bg-white px-10 py-8 text-slate-900 shadow-2xl">
+            <Loader2 className="h-12 w-12 animate-spin text-emerald-600" />
+            <p className="text-[clamp(1.25rem,3vw,2rem)] font-extrabold">Buscando producto…</p>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Modal del artículo recién escaneado (cierra solo a los 45 s de inactividad) */}
+      <TotemProductModal
+        card={scannedCard}
+        scanned
+        allowOrdering={allowOrdering}
+        exchangeRate={exchangeRate}
+        cartQuantities={cartQuantities}
+        autoCloseMs={45_000}
+        onAddToCart={handleAddToCart}
+        onClose={() => {
+          setScannedCard(null);
+          lastActivity.current = Date.now();
+          touch();
+        }}
+        onInteract={handleCarouselInteract}
+      />
 
       <TotemOrderSheet
         open={orderOpen}

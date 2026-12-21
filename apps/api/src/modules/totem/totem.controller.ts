@@ -30,6 +30,11 @@ export class TotemController {
     return this.service.playlist();
   }
 
+  @Get('scan')
+  scanProduct(@Query('code') code?: string) {
+    return this.service.scanProduct(code ?? '');
+  }
+
   @Get('customer')
   lookupCustomer(@Query('documentType') documentType?: string, @Query('rif') rif?: string) {
     return this.service.lookupCustomer(documentType, rif);

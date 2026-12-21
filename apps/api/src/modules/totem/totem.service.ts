@@ -380,6 +380,97 @@ export class TotemService {
     };
   }
 
+  /**
+   * Busca un producto por codigo de barras / codigo interno / ref. proveedor / otro codigo
+   * para el lector fisico del totem. Respuesta directa en ms (sin IA ni costos).
+   */
+  async scanProduct(rawCode: string) {
+    const code = String(rawCode ?? '').trim();
+    if (code.length < 2) {
+      return { found: false as const, code };
+    }
+
+    const baseWhere: Prisma.ProductWhereInput = {
+      isActive: true,
+      saleBlocked: false,
+      isService: false,
+      priceDetal: { gt: 0 },
+    };
+    const select = {
+      id: true,
+      code: true,
+      name: true,
+      barcode: true,
+      priceDetal: true,
+      primaryImageMediumUrl: true,
+      primaryImageThumbUrl: true,
+    } as const;
+
+    // Prioridad exacta: barcode -> code -> supplierRef -> otherCode (y barcode sin ceros a la izquierda).
+    let product = await this.prisma.product.findFirst({
+      where: { ...baseWhere, barcode: { equals: code, mode: 'insensitive' } },
+      select,
+    });
+    if (!product && /^0+\d+$/.test(code)) {
+      const stripped = code.replace(/^0+/, '');
+      if (stripped.length >= 2) {
+        product = await this.prisma.product.findFirst({
+          where: { ...baseWhere, barcode: { equals: stripped, mode: 'insensitive' } },
+          select,
+        });
+      }
+    }
+    if (!product) {
+      product = await this.prisma.product.findFirst({
+        where: { ...baseWhere, code: { equals: code, mode: 'insensitive' } },
+        select,
+      });
+    }
+    if (!product) {
+      product = await this.prisma.product.findFirst({
+        where: { ...baseWhere, supplierRef: { equals: code, mode: 'insensitive' } },
+        select,
+      });
+    }
+    if (!product) {
+      product = await this.prisma.product.findFirst({
+        where: { ...baseWhere, otherCode: { equals: code, mode: 'insensitive' } },
+        select,
+      });
+    }
+
+    if (!product) {
+      return { found: false as const, code };
+    }
+
+    const today = caracasDateKey();
+    const [free, todayRate] = await Promise.all([
+      this.freeStock([product.id]),
+      this.prisma.exchangeRate.findUnique({ where: { date: today }, select: { rate: true } }),
+    ]);
+
+    const rate = todayRate?.rate ?? null;
+    const priceUsd = Math.round(Number(product.priceDetal) * 100) / 100;
+    const priceBs = rate ? Math.round(priceUsd * rate * 100) / 100 : null;
+    const availableQty = Math.max(0, Math.floor(free[product.id] ?? 0));
+
+    return {
+      found: true as const,
+      exchangeRate: rate,
+      product: {
+        productId: product.id,
+        code: product.code,
+        name: product.name,
+        price: `${priceUsd.toFixed(2)}$ bcv`,
+        priceUsd,
+        priceBs,
+        available: availableQty > 0,
+        availableQty,
+        imageUrl: product.primaryImageMediumUrl || product.primaryImageThumbUrl || null,
+      },
+    };
+  }
+
   // ---------- Toma de pedidos en el totem (Pre-facturas PENDING a caja) ----------
 
   private normalizeDocAndRif(rawDocType?: string, rawRif?: string) {
