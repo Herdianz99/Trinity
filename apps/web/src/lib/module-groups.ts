@@ -13,7 +13,7 @@ export const MODULE_GROUPS: { group: string; items: { key: string; label: string
       { key: 'inventory', label: 'Inventario' },
       { key: 'inventory-consult', label: 'Inventario (solo consulta: articulos + etiquetas)' },
       { key: 'purchases', label: 'Compras' },
-      { key: 'recepciones-compra', label: 'Recepción de compras y SLA (Almacén ↔ Compras)' },
+      { key: 'recepciones-compra', label: 'Control de recepción (Almacén ↔ Compras)' },
       { key: 'pedidos', label: 'Pedidos a proveedor' },
       { key: 'cash', label: 'Caja' },
       { key: 'receivables', label: 'Cuentas por Cobrar' },

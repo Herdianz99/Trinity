@@ -1305,8 +1305,8 @@ export default function ConfigPage() {
                     className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
                   />
                   <div>
-                    <span className="text-sm text-white">Control de recepción de compras y SLA (Almacén ↔ Compras)</span>
-                    <p className="text-xs text-slate-500">Habilita la bandeja Recepción y SLA para registrar llegadas con foto, medir el plazo de certificación de Almacén y el ingreso a sistema por Compras</p>
+                    <span className="text-sm text-white">Control de recepción de compras (Almacén ↔ Compras)</span>
+                    <p className="text-xs text-slate-500">Habilita la bandeja Control de recepción para registrar llegadas con foto, medir el plazo de certificación de Almacén y el ingreso a sistema por Compras</p>
                   </div>
                 </label>
                 {config.purchaseReceptionEnabled && (

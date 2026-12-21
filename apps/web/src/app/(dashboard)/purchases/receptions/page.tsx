@@ -86,7 +86,7 @@ export default function PurchaseReceptionsPage() {
   const canPerf = PERF_ROLES.includes(role);
 
   useEffect(() => {
-    document.title = 'Recepción de Compras y SLA | Trinity ERP';
+    document.title = 'Control de recepción | Trinity ERP';
   }, []);
 
   useEffect(() => {
@@ -191,7 +191,7 @@ export default function PurchaseReceptionsPage() {
         <div>
           <h1 className="text-2xl font-bold text-white flex items-center gap-2.5">
             <ClipboardCheck className="text-emerald-400" size={26} />
-            Recepción de Compras y SLA
+            Control de recepción
           </h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
             Trazabilidad auditable Almacén ↔ Compras · Metas: Almacén ≤{' '}
@@ -230,7 +230,7 @@ export default function PurchaseReceptionsPage() {
         alerts.overduePurchaseCount > 0) && (
         <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 flex flex-wrap items-center gap-3 text-xs">
           <div className="flex items-center gap-1.5 text-rose-300 font-bold">
-            <AlertTriangle size={16} /> Atención SLA:
+            <AlertTriangle size={16} /> Atención plazos:
           </div>
           {alerts.overdueWarehouseCount > 0 && (
             <button

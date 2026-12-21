@@ -41,7 +41,7 @@ export class PurchaseReceptionsReportService {
 
     // Hoja 1: Resumen KPIs + por usuario
     const summaryRows: any[][] = [
-      [`${companyName} — Rendimiento Recepción de Compras y SLA`],
+      [`${companyName} — Rendimiento Control de Recepción`],
       [`Período: ${period.from} al ${period.to} | Metas: Almacén <= ${slaConfig.warehouseCertSlaHours}h, Compras <= ${slaConfig.purchaseEntrySlaHours}h`],
       [],
       ['Métrica', 'Valor'],
@@ -49,12 +49,12 @@ export class PurchaseReceptionsReportService {
       ['Almacén — Certificadas', kpis.warehouse.certifiedCount],
       ['Almacén — En revisión actual', kpis.warehouse.inReviewCount],
       ['Almacén — Tiempo promedio (h)', kpis.warehouse.avgHours ?? '—'],
-      ['Almacén — % Cumplimiento SLA', kpis.warehouse.compliancePct !== null ? `${kpis.warehouse.compliancePct}%` : '—'],
+      ['Almacén — % Cumplimiento plazo', kpis.warehouse.compliancePct !== null ? `${kpis.warehouse.compliancePct}%` : '—'],
       ['Almacén — Vencidas (> meta)', kpis.warehouse.overdueCount],
       ['Compras — Ingresadas', kpis.purchase.enteredCount],
       ['Compras — Pendientes de ingreso', kpis.purchase.pendingEntryCount],
       ['Compras — Tiempo promedio (h)', kpis.purchase.avgHours ?? '—'],
-      ['Compras — % Cumplimiento SLA', kpis.purchase.compliancePct !== null ? `${kpis.purchase.compliancePct}%` : '—'],
+      ['Compras — % Cumplimiento plazo', kpis.purchase.compliancePct !== null ? `${kpis.purchase.compliancePct}%` : '—'],
       ['Compras — Atrasadas (> meta)', kpis.purchase.overdueCount],
       ['Lead Time Total interno prom. (h)', kpis.totalLeadTimeAvgHours ?? '—'],
       ['Entregas con novedad', `${kpis.claims.withIssueCount} (${kpis.claims.issueRatePct}%)`],
@@ -109,14 +109,14 @@ export class PurchaseReceptionsReportService {
       'Certificación',
       'Certificó',
       'T. Almacén (h)',
-      'SLA Almacén',
+      'Plazo Almacén',
       'Novedades',
       'Reclamo',
       'Factura Trinity',
       'Ingreso (Caracas)',
       'Ingresó',
       'T. Compras (h)',
-      'SLA Compras',
+      'Plazo Compras',
       'T. Total (h)',
       'Entrega Prov. (días)',
     ];
@@ -220,7 +220,7 @@ export class PurchaseReceptionsReportService {
         .fillColor('#ffffff')
         .font('Helvetica-Bold')
         .fontSize(15)
-        .text(`${companyName} — Rendimiento Recepción de Compras`, 40, 20);
+        .text(`${companyName} — Rendimiento Control de Recepción`, 40, 20);
       doc
         .fillColor('#cbd5e1')
         .font('Helvetica')

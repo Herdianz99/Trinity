@@ -1020,7 +1020,7 @@ export default function PurchaseBillDetailPage() {
                     onClick={() => router.push('/purchases/receptions')}
                     className="text-xs text-emerald-400 hover:text-emerald-300 underline"
                   >
-                    Ver en Recepción y SLA
+                    Ver en Control de recepción
                   </button>
                 </div>
                 <div className="text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1">

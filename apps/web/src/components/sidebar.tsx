@@ -217,7 +217,7 @@ const menuSections: MenuSection[] = [
         permission: ['sales', 'inventory-consult', 'purchases', 'exhibicion', 'almacen'],
       },
       { label: 'Bitácora de precios', href: '/inventory/price-log', icon: <History size={18} />, permission: 'bitacora-precios', strictPermission: true },
-      { label: 'Recepción y SLA', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
+      { label: 'Control de recepción', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
     ],
   },
   {
@@ -226,7 +226,7 @@ const menuSections: MenuSection[] = [
     icon: <ShoppingCart size={20} />,
     permission: 'purchases',
     items: [
-      { label: 'Recepción y SLA', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
+      { label: 'Control de recepción', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
       { label: 'Facturas de compra', href: '/purchases', icon: <ShoppingCart size={18} /> },
       { label: 'Notas Cr/Db', href: '/credit-debit-notes?scope=purchase', icon: <FileX2 size={18} /> },
       { label: 'Retenciones IVA', href: '/purchases/retentions', icon: <Shield size={18} /> },
