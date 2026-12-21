@@ -16,6 +16,7 @@ import {
   UpdateSupplierOrderItemDto,
   ReceiveSupplierOrderItemDto,
   UploadSupplierOrderDto,
+  ConfirmUploadSupplierOrderDto,
 } from './dto/purchase-request.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequireModule } from '../../common/decorators/require-module.decorator';
@@ -35,12 +36,14 @@ export class PurchaseRequestsController {
   findAll(
     @Query('status') status?: 'PENDING' | 'RECEIVED' | 'ALL',
     @Query('search') search?: string,
+    @Query('supplierId') supplierId?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
     return this.service.findAll({
       status: status || 'ALL',
       search,
+      supplierId,
       page: page ? parseInt(page, 10) : 1,
       limit: limit ? parseInt(limit, 10) : 50,
     });
@@ -60,7 +63,7 @@ export class PurchaseRequestsController {
 
   @Post('upload/confirm')
   @Roles('ADMIN', 'SUPERVISOR', 'BUYER')
-  uploadConfirm(@Body() dto: UploadSupplierOrderDto, @CurrentUser('id') userId: string) {
+  uploadConfirm(@Body() dto: ConfirmUploadSupplierOrderDto, @CurrentUser('id') userId: string) {
     return this.service.uploadConfirm(dto, userId);
   }
 

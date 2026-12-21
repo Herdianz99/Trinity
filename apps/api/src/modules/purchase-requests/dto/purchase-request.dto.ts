@@ -1,5 +1,6 @@
 import {
   IsString,
+  IsNotEmpty,
   IsOptional,
   IsNumber,
   IsArray,
@@ -26,6 +27,10 @@ export class CreateSupplierOrderItemDto {
 
   @IsOptional()
   @IsString()
+  supplierId?: string;
+
+  @IsOptional()
+  @IsString()
   supplierName?: string;
 
   @IsOptional()
@@ -33,7 +38,7 @@ export class CreateSupplierOrderItemDto {
   observation?: string;
 }
 
-// Editar campos sueltos de un articulo pedido (observacion, cantidad, etc.).
+// Editar campos sueltos de un articulo pedido (observacion, cantidad, proveedor, etc.).
 export class UpdateSupplierOrderItemDto {
   @IsOptional()
   @IsString()
@@ -51,6 +56,10 @@ export class UpdateSupplierOrderItemDto {
   @IsOptional()
   @IsNumber()
   unitCost?: number;
+
+  @IsOptional()
+  @IsString()
+  supplierId?: string;
 
   @IsOptional()
   @IsString()
@@ -85,11 +94,27 @@ export class SupplierOrderRowDto {
   unitCost?: number;
 }
 
-// Carga masiva desde Excel (preview y confirmacion comparten el mismo payload).
+// Preview de carga masiva desde Excel (proveedor opcional en previsualizacion).
 export class UploadSupplierOrderDto {
   @IsOptional()
   @IsString()
+  supplierId?: string;
+
+  @IsOptional()
+  @IsString()
   supplierName?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SupplierOrderRowDto)
+  rows: SupplierOrderRowDto[];
+}
+
+// Confirmacion de carga masiva desde Excel (proveedor real del sistema obligatorio).
+export class ConfirmUploadSupplierOrderDto {
+  @IsString()
+  @IsNotEmpty({ message: 'Debe seleccionar el proveedor del pedido' })
+  supplierId: string;
 
   @IsArray()
   @ValidateNested({ each: true })

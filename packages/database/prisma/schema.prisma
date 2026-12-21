@@ -627,6 +627,7 @@ model Supplier {
   inventoryAdjustments  InventoryAdjustment[]
   expenses              Expense[]
   goodsReceipts         GoodsReceipt[]
+  supplierOrderItems    SupplierOrderItem[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
 }
@@ -3073,7 +3074,9 @@ model SupplierOrderItem {
   description             String // "DESCRIPCION" del Excel o manual
   quantityOrdered         Float // "CANTIDAD"
   unitCost                Float? // "COSTO" (USD), opcional
-  supplierName            String? // proveedor (texto libre; el Excel no lo trae)
+  supplierId              String? // enlace al proveedor real del sistema
+  supplier                Supplier?           @relation(fields: [supplierId], references: [id])
+  supplierName            String? // snapshot del nombre del proveedor (o texto libre legado)
   observation             String? // editable desde la lista
   status                  SupplierOrderStatus @default(PENDING)
   orderedAt               DateTime            @default(now()) // fecha del pedido (dia de carga o manual)
@@ -3086,6 +3089,7 @@ model SupplierOrderItem {
   updatedAt               DateTime            @updatedAt
 
   @@index([status])
+  @@index([supplierId])
   @@index([supplierRef])
   @@index([orderedAt])
 }

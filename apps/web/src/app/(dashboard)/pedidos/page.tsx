@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Plus,
@@ -15,7 +15,24 @@ import {
   PackageCheck,
   Truck,
   FileSpreadsheet,
+  Building2,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
+
+interface SupplierOption {
+  id: string;
+  name: string;
+  rif: string | null;
+}
+
+interface SupplierFilterOption {
+  value: string; // supplierId real, "legacy:<nombre>", o "__NONE__"
+  label: string;
+  rif?: string | null;
+  isLegacy?: boolean;
+  count: number;
+}
 
 interface SupplierOrderItem {
   id: string;
@@ -25,7 +42,9 @@ interface SupplierOrderItem {
   description: string;
   quantityOrdered: number;
   unitCost: number | null;
+  supplierId: string | null;
   supplierName: string | null;
+  supplier?: { id: string; name: string; rif: string | null } | null;
   observation: string | null;
   status: 'PENDING' | 'RECEIVED';
   orderedAt: string;
@@ -61,6 +80,11 @@ const fmtDate = (iso: string | null) => {
   const [y, m, d] = iso.slice(0, 10).split('-');
   return `${d}/${m}/${y}`;
 };
+const normText = (s: string) =>
+  s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
 
 type Tab = 'ALL' | 'PENDING' | 'RECEIVED';
 
@@ -71,6 +95,9 @@ export default function PedidosPage() {
   const [tab, setTab] = useState<Tab>('PENDING');
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
+  const [supplierFilter, setSupplierFilter] = useState('');
+  const [supplierFilterOptions, setSupplierFilterOptions] = useState<SupplierFilterOption[]>([]);
+  const [suppliersCatalog, setSuppliersCatalog] = useState<SupplierOption[]>([]);
   const [items, setItems] = useState<SupplierOrderItem[]>([]);
   const [counts, setCounts] = useState({ pending: 0, received: 0 });
   const [loading, setLoading] = useState(true);
@@ -85,12 +112,23 @@ export default function PedidosPage() {
     document.title = 'Pedidos | Trinity ERP';
   }, []);
 
-  // Rol del usuario (para mostrar/ocultar acciones de edicion; el API igual lo valida)
+  // Rol del usuario y catálogo de proveedores activos en paralelo
   useEffect(() => {
-    fetch('/api/proxy/auth/me')
-      .then((r) => r.json())
-      .then((u) => setRole(u?.role || ''))
-      .catch(() => {});
+    Promise.all([
+      fetch('/api/proxy/auth/me')
+        .then((r) => r.json())
+        .then((u) => setRole(u?.role || ''))
+        .catch(() => {}),
+      fetch('/api/proxy/suppliers?isActive=true')
+        .then((r) => r.json())
+        .then((d) => {
+          const list = Array.isArray(d) ? d : d?.data || [];
+          setSuppliersCatalog(
+            list.map((s: any) => ({ id: s.id, name: s.name, rif: s.rif ?? null })),
+          );
+        })
+        .catch(() => {}),
+    ]);
   }, []);
 
   // Debounce del buscador
@@ -104,16 +142,20 @@ export default function PedidosPage() {
     try {
       const p = new URLSearchParams({ status: tab, limit: '200' });
       if (debounced.trim()) p.set('search', debounced.trim());
+      if (supplierFilter) p.set('supplierId', supplierFilter);
       const res = await fetch(`/api/proxy/purchase-requests?${p.toString()}`);
       const data = await res.json();
       setItems(data.items || []);
       setCounts(data.counts || { pending: 0, received: 0 });
+      if (Array.isArray(data.suppliers)) {
+        setSupplierFilterOptions(data.suppliers);
+      }
     } catch {
       setMsg({ text: 'Error al cargar los pedidos', ok: false });
     } finally {
       setLoading(false);
     }
-  }, [tab, debounced]);
+  }, [tab, debounced, supplierFilter]);
 
   useEffect(() => {
     load();
@@ -186,7 +228,9 @@ export default function PedidosPage() {
         <div>
           <h1 className="text-2xl font-bold text-white">Pedidos a proveedor</h1>
           <p className="text-slate-400 text-sm">
-            {canEdit ? 'Lo que ya se pidió al proveedor — cárgalo desde Excel o agrégalo a mano.' : 'Consulta si un artículo ya fue pedido al proveedor.'}
+            {canEdit
+              ? 'Lo que ya se pidió al proveedor — cárgalo desde Excel o agrégalo a mano.'
+              : 'Consulta si un artículo ya fue pedido al proveedor.'}
           </p>
         </div>
         {canEdit && (
@@ -219,9 +263,9 @@ export default function PedidosPage() {
         </div>
       )}
 
-      {/* Tabs + buscador */}
-      <div className="card p-4 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="flex gap-1.5 bg-slate-800/60 rounded-lg p-1 w-fit">
+      {/* Tabs + filtro proveedor + buscador */}
+      <div className="card p-4 mb-6 flex flex-col lg:flex-row lg:items-center gap-3">
+        <div className="flex gap-1.5 bg-slate-800/60 rounded-lg p-1 w-fit shrink-0">
           {tabs.map(([key, label, count]) => (
             <button
               key={key}
@@ -235,12 +279,42 @@ export default function PedidosPage() {
             </button>
           ))}
         </div>
-        <div className="relative flex-1 sm:max-w-sm">
+
+        {/* Filtro por proveedor */}
+        <div className="relative flex-1 lg:max-w-xs">
+          <Building2 size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+          <select
+            value={supplierFilter}
+            onChange={(e) => setSupplierFilter(e.target.value)}
+            className="input-field !py-2.5 !pl-9 !pr-8 text-sm w-full"
+            aria-label="Filtrar por proveedor"
+          >
+            <option value="">Todos los proveedores</option>
+            {supplierFilterOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+                {opt.isLegacy ? ' (texto)' : ''} ({opt.count})
+              </option>
+            ))}
+          </select>
+          {supplierFilter && (
+            <button
+              type="button"
+              onClick={() => setSupplierFilter('')}
+              title="Limpiar filtro de proveedor"
+              className="absolute right-7 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+
+        <div className="relative flex-1 lg:max-w-sm">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por código o descripción..."
+            placeholder="Buscar por código, descripción o proveedor..."
             className="input-field !py-2.5 !pl-9 text-sm w-full"
           />
         </div>
@@ -274,93 +348,112 @@ export default function PedidosPage() {
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={canEdit ? 10 : 9} className="text-center py-12 text-slate-500">
-                    No hay pedidos {tab === 'PENDING' ? 'en tránsito' : tab === 'RECEIVED' ? 'recibidos' : ''}.
+                    No hay pedidos {tab === 'PENDING' ? 'en tránsito' : tab === 'RECEIVED' ? 'recibidos' : ''}
+                    {supplierFilter ? ' para este proveedor' : ''}.
                   </td>
                 </tr>
               ) : (
-                items.map((it) => (
-                  <tr key={it.id} className="border-b border-slate-700/30 hover:bg-slate-800/40 transition-colors">
-                    <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
-                      <span className="text-slate-200">{it.supplierRef}</span>
-                      {it.product && (
-                        <span className="block text-[10px] text-slate-500" title="Producto enlazado">
-                          → {it.product.code}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-300 max-w-xs">{it.description}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-white font-medium">{fmtNum(it.quantityOrdered)}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-400 hidden lg:table-cell">{fmtMoney(it.unitCost)}</td>
-                    <td className="px-4 py-3 text-slate-400 hidden md:table-cell">{it.supplierName || '—'}</td>
-                    <td className="px-4 py-3 text-slate-500 text-xs max-w-[160px] truncate hidden lg:table-cell" title={it.observation || ''}>
-                      {it.observation || '—'}
-                    </td>
-                    <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap hidden sm:table-cell">{fmtDate(it.orderedAt)}</td>
-                    <td className="px-4 py-3 text-center">
-                      {it.status === 'RECEIVED' ? (
-                        <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border text-green-400 border-green-500/30 bg-green-500/10">
-                          <CheckCircle2 size={12} /> Recibido
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border text-amber-400 border-amber-500/30 bg-amber-500/10">
-                          <Truck size={12} /> En tránsito
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap hidden md:table-cell">
-                      {it.status === 'RECEIVED' ? (
-                        <>
-                          {fmtDate(it.receivedAt)}
-                          {it.quantityReceived != null && (
-                            <span className="block text-slate-500">llegó {fmtNum(it.quantityReceived)}</span>
-                          )}
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    {canEdit && (
-                      <td className="px-4 py-3">
-                        <div className="flex items-center justify-center gap-1">
-                          {it.status === 'PENDING' ? (
-                            <button
-                              onClick={() => handleReceive(it)}
-                              title="Marcar recibido"
-                              className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-green-400"
-                            >
-                              <CheckCircle2 size={15} />
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => handleUnreceive(it)}
-                              title="Volver a en tránsito"
-                              className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-amber-400"
-                            >
-                              <RotateCcw size={15} />
-                            </button>
-                          )}
-                          <button
-                            onClick={() => {
-                              setEditing(it);
-                              setShowForm(true);
-                            }}
-                            title="Editar"
-                            className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400"
-                          >
-                            <Pencil size={15} />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(it)}
-                            title="Eliminar"
-                            className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-red-400"
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        </div>
+                items.map((it) => {
+                  const displaySupplier = it.supplier?.name || it.supplierName;
+                  return (
+                    <tr key={it.id} className="border-b border-slate-700/30 hover:bg-slate-800/40 transition-colors">
+                      <td className="px-4 py-3 font-mono text-xs whitespace-nowrap">
+                        <span className="text-slate-200">{it.supplierRef}</span>
+                        {it.product && (
+                          <span className="block text-[10px] text-slate-500" title="Producto enlazado">
+                            → {it.product.code}
+                          </span>
+                        )}
                       </td>
-                    )}
-                  </tr>
-                ))
+                      <td className="px-4 py-3 text-slate-300 max-w-xs">{it.description}</td>
+                      <td className="px-4 py-3 text-right tabular-nums text-white font-medium">{fmtNum(it.quantityOrdered)}</td>
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-400 hidden lg:table-cell">{fmtMoney(it.unitCost)}</td>
+                      <td className="px-4 py-3 text-slate-300 hidden md:table-cell">
+                        {displaySupplier ? (
+                          <div>
+                            <span className={it.supplierId ? 'text-slate-200' : 'text-slate-400'}>
+                              {displaySupplier}
+                            </span>
+                            {it.supplier?.rif && (
+                              <span className="block text-[10px] font-mono text-slate-500">
+                                {it.supplier.rif}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-600">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-500 text-xs max-w-[160px] truncate hidden lg:table-cell" title={it.observation || ''}>
+                        {it.observation || '—'}
+                      </td>
+                      <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap hidden sm:table-cell">{fmtDate(it.orderedAt)}</td>
+                      <td className="px-4 py-3 text-center">
+                        {it.status === 'RECEIVED' ? (
+                          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border text-green-400 border-green-500/30 bg-green-500/10">
+                            <CheckCircle2 size={12} /> Recibido
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border text-amber-400 border-amber-500/30 bg-amber-500/10">
+                            <Truck size={12} /> En tránsito
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-slate-400 text-xs whitespace-nowrap hidden md:table-cell">
+                        {it.status === 'RECEIVED' ? (
+                          <>
+                            {fmtDate(it.receivedAt)}
+                            {it.quantityReceived != null && (
+                              <span className="block text-slate-500">llegó {fmtNum(it.quantityReceived)}</span>
+                            )}
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      {canEdit && (
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-center gap-1">
+                            {it.status === 'PENDING' ? (
+                              <button
+                                onClick={() => handleReceive(it)}
+                                title="Marcar recibido"
+                                className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-green-400"
+                              >
+                                <CheckCircle2 size={15} />
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => handleUnreceive(it)}
+                                title="Volver a en tránsito"
+                                className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-amber-400"
+                              >
+                                <RotateCcw size={15} />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => {
+                                setEditing(it);
+                                setShowForm(true);
+                              }}
+                              title="Editar"
+                              className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-blue-400"
+                            >
+                              <Pencil size={15} />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(it)}
+                              title="Eliminar"
+                              className="p-1.5 rounded-lg hover:bg-slate-700 text-slate-400 hover:text-red-400"
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
@@ -370,6 +463,7 @@ export default function PedidosPage() {
       {showForm && canEdit && (
         <ItemFormModal
           item={editing}
+          suppliers={suppliersCatalog}
           onClose={() => setShowForm(false)}
           onSaved={() => {
             setShowForm(false);
@@ -381,10 +475,14 @@ export default function PedidosPage() {
 
       {showUpload && canEdit && (
         <UploadModal
+          suppliers={suppliersCatalog}
           onClose={() => setShowUpload(false)}
-          onDone={(n) => {
+          onDone={(n, supName) => {
             setShowUpload(false);
-            flash(`${n} artículo(s) cargado(s)`, true);
+            flash(
+              supName ? `${n} artículo(s) cargado(s) para ${supName}` : `${n} artículo(s) cargado(s)`,
+              true,
+            );
             load();
           }}
         />
@@ -393,13 +491,156 @@ export default function PedidosPage() {
   );
 }
 
+// ─── Selector buscable de Proveedor real del sistema ─────────────────
+function SupplierCombobox({
+  suppliers,
+  value,
+  onChange,
+  placeholder = 'Buscar proveedor por nombre o RIF...',
+  required = false,
+}: {
+  suppliers: SupplierOption[];
+  value: string;
+  onChange: (supplierId: string) => void;
+  placeholder?: string;
+  required?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const selected = useMemo(
+    () => suppliers.find((s) => s.id === value) || null,
+    [suppliers, value],
+  );
+
+  const filtered = useMemo(() => {
+    const q = normText(query.trim());
+    if (!q) return suppliers.slice(0, 60);
+    return suppliers
+      .filter(
+        (s) =>
+          normText(s.name).includes(q) ||
+          (s.rif ? normText(s.rif).includes(q) : false),
+      )
+      .slice(0, 60);
+  }, [suppliers, query]);
+
+  useEffect(() => {
+    function handleOutside(e: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  return (
+    <div ref={containerRef} className="relative">
+      {selected && !open ? (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm bg-slate-900/70 ${
+            required ? 'border-green-500/40' : 'border-slate-700'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setOpen(true);
+            }}
+            className="flex-1 text-left min-w-0"
+          >
+            <span className="block text-slate-100 font-medium truncate">{selected.name}</span>
+            {selected.rif && (
+              <span className="block text-[11px] font-mono text-slate-400">{selected.rif}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onChange('');
+              setQuery('');
+              setOpen(true);
+            }}
+            title="Cambiar proveedor"
+            className="p-1 rounded-md text-slate-400 hover:text-slate-200 hover:bg-slate-800 shrink-0"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      ) : (
+        <div className="relative">
+          <Building2 size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onFocus={() => setOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+            placeholder={placeholder}
+            className={`input-field !py-2.5 !pl-9 !pr-8 text-sm w-full ${
+              required && !value ? '!border-amber-500/50' : ''
+            }`}
+          />
+          <ChevronDown
+            size={15}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"
+          />
+        </div>
+      )}
+
+      {open && (
+        <div className="absolute z-30 mt-1 w-full max-h-56 overflow-y-auto rounded-xl bg-slate-900 border border-slate-700 shadow-2xl">
+          {filtered.length === 0 ? (
+            <div className="px-3 py-3 text-xs text-slate-500 text-center">
+              No se encontraron proveedores con &quot;{query}&quot;
+            </div>
+          ) : (
+            filtered.map((s) => {
+              const isSelected = s.id === value;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(s.id);
+                    setQuery('');
+                    setOpen(false);
+                  }}
+                  className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between gap-2 border-b border-slate-800/60 last:border-b-0 transition-colors ${
+                    isSelected
+                      ? 'bg-green-500/15 text-green-300'
+                      : 'text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{s.name}</div>
+                    {s.rif && <div className="text-[11px] font-mono text-slate-500">{s.rif}</div>}
+                  </div>
+                  {isSelected && <Check size={14} className="text-green-400 shrink-0" />}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── Modal: crear/editar artículo manual ──────────────────────────────
 function ItemFormModal({
   item,
+  suppliers,
   onClose,
   onSaved,
 }: {
   item: SupplierOrderItem | null;
+  suppliers: SupplierOption[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -408,11 +649,13 @@ function ItemFormModal({
     description: item?.description || '',
     quantityOrdered: item ? String(item.quantityOrdered) : '',
     unitCost: item?.unitCost != null ? String(item.unitCost) : '',
-    supplierName: item?.supplierName || '',
+    supplierId: item?.supplierId || '',
     observation: item?.observation || '',
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const legacySupplierName = !item?.supplierId && item?.supplierName ? item.supplierName : null;
 
   async function submit() {
     setError('');
@@ -431,9 +674,14 @@ function ItemFormModal({
       description: form.description.trim(),
       quantityOrdered: qty,
       unitCost: form.unitCost.trim() === '' ? undefined : Number(form.unitCost),
-      supplierName: form.supplierName.trim() || undefined,
       observation: form.observation.trim() || undefined,
     };
+    if (form.supplierId) {
+      body.supplierId = form.supplierId;
+    } else if (item?.supplierId) {
+      // Si antes tenía proveedor real y el usuario lo limpió, desvincularlo explícitamente
+      body.supplierId = '';
+    }
     const url = item ? `/api/proxy/purchase-requests/${item.id}` : '/api/proxy/purchase-requests';
     const res = await fetch(url, {
       method: item ? 'PATCH' : 'POST',
@@ -442,7 +690,10 @@ function ItemFormModal({
     });
     setSaving(false);
     if (res.ok) onSaved();
-    else setError('No se pudo guardar');
+    else {
+      const errBody = await res.json().catch(() => ({}));
+      setError(errBody.message || 'No se pudo guardar');
+    }
   }
 
   return (
@@ -463,9 +714,19 @@ function ItemFormModal({
             <input type="number" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} className="input-field !py-2.5 text-sm" />
           </Field>
         </div>
-        <Field label="Proveedor (opcional)">
-          <input value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} className="input-field !py-2.5 text-sm" />
-        </Field>
+        <div>
+          <span className="block text-xs font-medium text-slate-400 mb-1">Proveedor (del sistema)</span>
+          <SupplierCombobox
+            suppliers={suppliers}
+            value={form.supplierId}
+            onChange={(supplierId) => setForm({ ...form, supplierId })}
+          />
+          {legacySupplierName && !form.supplierId && (
+            <p className="text-[11px] text-amber-400 mt-1">
+              Texto guardado anteriormente: &quot;{legacySupplierName}&quot; — elige un proveedor arriba para vincularlo.
+            </p>
+          )}
+        </div>
         <Field label="Observación (opcional)">
           <textarea value={form.observation} onChange={(e) => setForm({ ...form, observation: e.target.value })} rows={2} className="input-field !py-2.5 text-sm" />
         </Field>
@@ -482,15 +743,28 @@ function ItemFormModal({
   );
 }
 
-// ─── Modal: cargar Excel (parseo cliente → preview → confirmar) ────────
-function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (n: number) => void }) {
+// ─── Modal: cargar Excel (proveedor real obligatorio → parseo → preview → confirmar)
+function UploadModal({
+  suppliers,
+  onClose,
+  onDone,
+}: {
+  suppliers: SupplierOption[];
+  onClose: () => void;
+  onDone: (n: number, supplierName?: string) => void;
+}) {
   const [rows, setRows] = useState<ParsedRow[]>([]);
   const [fileName, setFileName] = useState('');
-  const [supplierName, setSupplierName] = useState('');
+  const [supplierId, setSupplierId] = useState('');
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const selectedSupplier = useMemo(
+    () => suppliers.find((s) => s.id === supplierId) || null,
+    [suppliers, supplierId],
+  );
 
   function parseWorkbook(wb: XLSX.WorkBook): ParsedRow[] {
     const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -556,19 +830,24 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (n: num
   }
 
   async function confirm() {
+    if (!supplierId) {
+      setError('Debes seleccionar el proveedor de este pedido antes de cargarlo.');
+      return;
+    }
     setBusy(true);
     setError('');
     const res = await fetch('/api/proxy/purchase-requests/upload/confirm', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows, supplierName: supplierName.trim() || undefined }),
+      body: JSON.stringify({ rows, supplierId }),
     });
     setBusy(false);
     if (res.ok) {
       const data = await res.json();
-      onDone(data.created ?? rows.length);
+      onDone(data.created ?? rows.length, data.supplierName || selectedSupplier?.name);
     } else {
-      setError('No se pudo cargar');
+      const errBody = await res.json().catch(() => ({}));
+      setError(errBody.message || 'No se pudo cargar');
     }
   }
 
@@ -577,29 +856,70 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (n: num
       <div className="space-y-4">
         {error && <div className="px-3 py-2 rounded-lg bg-red-500/10 text-red-400 border border-red-500/20 text-sm">{error}</div>}
 
+        {/* Paso 1: Proveedor real obligatorio */}
+        <div>
+          <span className="block text-xs font-medium text-slate-300 mb-1.5">
+            1. ¿De qué proveedor es este pedido? <span className="text-red-400">*</span>
+          </span>
+          <SupplierCombobox
+            suppliers={suppliers}
+            value={supplierId}
+            onChange={(id) => {
+              setSupplierId(id);
+              if (error) setError('');
+            }}
+            placeholder="Escribe para buscar el proveedor en el sistema..."
+            required
+          />
+          {!supplierId && (
+            <p className="text-[11px] text-amber-400/90 mt-1">
+              Obligatorio — todos los artículos del Excel quedarán asociados a este proveedor.
+            </p>
+          )}
+        </div>
+
+        {/* Paso 2: Archivo Excel + Vista previa */}
         {!preview ? (
-          <div
-            onClick={() => inputRef.current?.click()}
-            className="border-2 border-dashed border-slate-700 rounded-xl p-8 text-center cursor-pointer hover:border-green-500/50 hover:bg-green-500/5 transition-colors"
-          >
-            <FileSpreadsheet className="mx-auto text-slate-500 mb-2" size={32} />
-            <p className="text-sm text-slate-300 font-medium">Haz clic para elegir el archivo Excel</p>
-            <p className="text-xs text-slate-500 mt-1">Formato: columnas CODIGO, CANTIDAD, COSTO, DESCRIPCION</p>
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".xlsx,.xls"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) onFile(f);
-              }}
-            />
+          <div>
+            <span className="block text-xs font-medium text-slate-300 mb-1.5">
+              2. Selecciona el archivo Excel
+            </span>
+            <div
+              onClick={() => inputRef.current?.click()}
+              className="border-2 border-dashed border-slate-700 rounded-xl p-8 text-center cursor-pointer hover:border-green-500/50 hover:bg-green-500/5 transition-colors"
+            >
+              <FileSpreadsheet className="mx-auto text-slate-500 mb-2" size={32} />
+              <p className="text-sm text-slate-300 font-medium">Haz clic para elegir el archivo Excel</p>
+              <p className="text-xs text-slate-500 mt-1">Formato: columnas CODIGO, CANTIDAD, COSTO, DESCRIPCION</p>
+              <input
+                ref={inputRef}
+                type="file"
+                accept=".xlsx,.xls"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) onFile(f);
+                }}
+              />
+            </div>
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="flex items-center gap-2 text-sm text-slate-300">
-              <FileSpreadsheet size={16} className="text-green-400" /> {fileName}
+            <div className="flex items-center justify-between gap-2 text-sm text-slate-300">
+              <span className="flex items-center gap-2 truncate">
+                <FileSpreadsheet size={16} className="text-green-400 shrink-0" /> {fileName}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreview(null);
+                  setRows([]);
+                  setFileName('');
+                }}
+                className="text-xs text-slate-400 hover:text-slate-200 underline shrink-0"
+              >
+                Cambiar archivo
+              </button>
             </div>
             <div className="grid grid-cols-3 gap-3 text-center">
               <Stat label="Artículos" value={preview.totalRows} />
@@ -609,9 +929,6 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (n: num
             {preview.discarded > 0 && (
               <p className="text-xs text-amber-400">{preview.discarded} fila(s) descartada(s) por estar incompletas.</p>
             )}
-            <Field label="Proveedor (opcional, se aplica a todo el lote)">
-              <input value={supplierName} onChange={(e) => setSupplierName(e.target.value)} className="input-field !py-2.5 text-sm" />
-            </Field>
             <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-700/50">
               <table className="w-full text-xs">
                 <thead className="bg-slate-800/80 text-slate-400 sticky top-0">
@@ -648,7 +965,12 @@ function UploadModal({ onClose, onDone }: { onClose: () => void; onDone: (n: num
           Cancelar
         </button>
         {preview && (
-          <button onClick={confirm} disabled={busy} className="btn-primary !py-2.5 text-sm flex items-center gap-2">
+          <button
+            onClick={confirm}
+            disabled={busy || !supplierId}
+            className="btn-primary !py-2.5 text-sm flex items-center gap-2 disabled:opacity-50"
+            title={!supplierId ? 'Selecciona primero el proveedor del pedido' : undefined}
+          >
             {busy && <Loader2 className="animate-spin" size={15} />} Cargar {preview.totalRows} artículo(s)
           </button>
         )}
