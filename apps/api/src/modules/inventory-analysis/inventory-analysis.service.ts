@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { caracasDayStart, caracasDayEnd, caracasDateKey, caracasToday } from '../../common/timezone';
 import { resolveBregaPct, effectiveCost, round2 } from '../../common/pricing';
@@ -9,6 +9,8 @@ import {
   type ArrivalType,
   type RecentArrivalsFilter,
 } from './recent-arrivals.rules';
+import { aggregateDamagePairs, type DamagePairInput } from './damage-pairs.rules';
+import { CreateDamagePairDto, UpdateDamagePairDto } from './dto/damage-pair.dto';
 
 // Umbrales de clasificación de alertas de inventario (fijos en código).
 // Para cambiarlos: ajustar aquí y actualizar el texto en apps/web/src/lib/metrics-help.ts
@@ -495,6 +497,8 @@ export class InventoryAnalysisService {
       };
     }
 
+    const rotura = await this.computeDamagePairsForPeriod(from, to);
+
     return {
       period: { from, to },
       salud: {
@@ -506,9 +510,162 @@ export class InventoryAnalysisService {
           reemplazoCount,
         },
       },
+      rotura,
       alertasRotacion: { totalInventoryValueUsd, lowStockCount: lowStock.length, deadStockCount: deadStock.length, topLowStock, topDeadStock },
       exactitud,
     };
+  }
+
+  // ── Pares de rotura (articulo bueno -> articulo partido/danado) ──
+
+  async listDamagePairs() {
+    return this.prisma.productDamagePair.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        goodProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+        damagedProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+      },
+    });
+  }
+
+  async createDamagePair(dto: CreateDamagePairDto) {
+    if (dto.goodProductId === dto.damagedProductId) {
+      throw new BadRequestException('El artículo bueno y el artículo dañado deben ser distintos');
+    }
+    const [good, damaged] = await Promise.all([
+      this.prisma.product.findUnique({ where: { id: dto.goodProductId }, select: { id: true, code: true } }),
+      this.prisma.product.findUnique({ where: { id: dto.damagedProductId }, select: { id: true, code: true } }),
+    ]);
+    if (!good) throw new NotFoundException('Artículo bueno no encontrado');
+    if (!damaged) throw new NotFoundException('Artículo dañado no encontrado');
+
+    const exists = await this.prisma.productDamagePair.findUnique({
+      where: {
+        goodProductId_damagedProductId: {
+          goodProductId: dto.goodProductId,
+          damagedProductId: dto.damagedProductId,
+        },
+      },
+    });
+    if (exists) {
+      throw new BadRequestException(`El par ${good.code} → ${damaged.code} ya está configurado`);
+    }
+
+    return this.prisma.productDamagePair.create({
+      data: {
+        goodProductId: dto.goodProductId,
+        damagedProductId: dto.damagedProductId,
+        maxDamagePct: dto.maxDamagePct ?? null,
+      },
+      include: {
+        goodProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+        damagedProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+      },
+    });
+  }
+
+  async updateDamagePair(id: string, dto: UpdateDamagePairDto) {
+    const pair = await this.prisma.productDamagePair.findUnique({ where: { id } });
+    if (!pair) throw new NotFoundException('Par de rotura no encontrado');
+    return this.prisma.productDamagePair.update({
+      where: { id },
+      data: { maxDamagePct: dto.maxDamagePct ?? null },
+      include: {
+        goodProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+        damagedProduct: { select: { id: true, code: true, name: true, costUsd: true } },
+      },
+    });
+  }
+
+  async deleteDamagePair(id: string) {
+    const pair = await this.prisma.productDamagePair.findUnique({ where: { id } });
+    if (!pair) throw new NotFoundException('Par de rotura no encontrado');
+    await this.prisma.productDamagePair.delete({ where: { id } });
+    return { id, deleted: true };
+  }
+
+  async computeDamagePairsForPeriod(from: string, to: string) {
+    const pairs = await this.listDamagePairs();
+    if (pairs.length === 0) {
+      return aggregateDamagePairs([]);
+    }
+
+    const fromTs = caracasDayStart(from);
+    const toTs = caracasDayEnd(to);
+    const goodIds = Array.from(new Set(pairs.map((p) => p.goodProductId)));
+    const damagedIds = Array.from(new Set(pairs.map((p) => p.damagedProductId)));
+    const allIds = Array.from(new Set([...goodIds, ...damagedIds]));
+
+    const [movements, stockGroups] = await Promise.all([
+      this.prisma.stockMovement.findMany({
+        where: {
+          productId: { in: allIds },
+          createdAt: { gte: fromTs, lte: toTs },
+          type: {
+            in: [
+              'PURCHASE',
+              'RETURN_OUT',
+              'REPLACEMENT_IN',
+              'ADJUSTMENT_IN',
+              'ADJUSTMENT_OUT',
+              'SALE',
+              'RETURN_IN',
+            ],
+          },
+        },
+        select: { productId: true, type: true, quantity: true, sourceType: true },
+      }),
+      this.prisma.stock.groupBy({
+        by: ['productId'],
+        where: { productId: { in: allIds } },
+        _sum: { quantity: true },
+      }),
+    ]);
+
+    const stockMap = new Map<string, number>(
+      stockGroups.map((s) => [s.productId, s._sum.quantity || 0]),
+    );
+
+    const purchasedMap = new Map<string, number>();
+    const returnOutMap = new Map<string, number>();
+    const mermaMap = new Map<string, number>();
+    const movedToDamagedMap = new Map<string, number>();
+    const damagedSoldMap = new Map<string, number>();
+
+    const add = (map: Map<string, number>, key: string, val: number) => {
+      map.set(key, (map.get(key) || 0) + val);
+    };
+
+    for (const m of movements) {
+      const absQty = Math.abs(m.quantity);
+      if (m.type === 'PURCHASE') add(purchasedMap, m.productId, absQty);
+      else if (m.type === 'RETURN_OUT') add(returnOutMap, m.productId, absQty);
+      else if (m.type === 'ADJUSTMENT_OUT' && m.sourceType === 'DAMAGE_REPORT') {
+        add(mermaMap, m.productId, absQty);
+      } else if (m.type === 'REPLACEMENT_IN' || m.type === 'ADJUSTMENT_IN') {
+        add(movedToDamagedMap, m.productId, absQty);
+      } else if (m.type === 'SALE') {
+        add(damagedSoldMap, m.productId, absQty);
+      } else if (m.type === 'RETURN_IN') {
+        add(damagedSoldMap, m.productId, -absQty);
+      }
+    }
+
+    const inputs: DamagePairInput[] = pairs.map((p) => ({
+      id: p.id,
+      goodProduct: p.goodProduct,
+      damagedProduct: p.damagedProduct,
+      maxDamagePct: p.maxDamagePct,
+      purchasedQty: purchasedMap.get(p.goodProductId) || 0,
+      returnOutQty: returnOutMap.get(p.goodProductId) || 0,
+      movedToDamagedQty: movedToDamagedMap.get(p.damagedProductId) || 0,
+      mermaQty: mermaMap.get(p.goodProductId) || 0,
+      damagedSoldQty: Math.max(0, damagedSoldMap.get(p.damagedProductId) || 0),
+      goodStock: stockMap.get(p.goodProductId) || 0,
+      damagedStock: stockMap.get(p.damagedProductId) || 0,
+    }));
+
+    return aggregateDamagePairs(inputs);
   }
 
   /**

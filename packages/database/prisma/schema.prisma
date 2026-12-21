@@ -709,6 +709,8 @@ model Product {
   adjustmentItems       InventoryAdjustmentItem[]
   replacementOutItems   InventoryReplacementItem[] @relation("ReplacementOut")
   replacementInItems    InventoryReplacementItem[] @relation("ReplacementIn")
+  damagePairsAsGood     ProductDamagePair[]        @relation("DamagePairGood")
+  damagePairsAsDamaged  ProductDamagePair[]        @relation("DamagePairDamaged")
   damageReportItems     DamageReportItem[]
   goodsReceiptItems     GoodsReceiptItem[]
   exhibitionEntries     ExhibitionEntry[]
@@ -1101,6 +1103,23 @@ model DamageReportPhoto {
   createdAt DateTime         @default(now())
 
   @@index([itemId])
+}
+
+// Enlace entre un articulo bueno (ej. Bloque de 10) y su equivalente partido/danado
+// (ej. Bloque de 10 partido) para medir % de rotura contra compras en /inventory/summary.
+model ProductDamagePair {
+  id               String   @id @default(cuid())
+  goodProductId    String
+  goodProduct      Product  @relation("DamagePairGood", fields: [goodProductId], references: [id], onDelete: Cascade)
+  damagedProductId String
+  damagedProduct   Product  @relation("DamagePairDamaged", fields: [damagedProductId], references: [id], onDelete: Cascade)
+  maxDamagePct     Float?   // umbral opcional de alerta (ej. 3 = 3%)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@unique([goodProductId, damagedProductId])
+  @@index([goodProductId])
+  @@index([damagedProductId])
 }
 
 // ============================================

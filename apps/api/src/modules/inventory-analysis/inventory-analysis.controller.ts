@@ -1,12 +1,15 @@
-import { Controller, Get, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, Param, Query, Res, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { Response } from 'express';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { RolesGuard } from '../../common/guards/roles.guard';
 import { InventoryAnalysisService } from './inventory-analysis.service';
 import { InventoryAlertsPdfService } from './inventory-alerts-pdf.service';
 import { InventoryAnalysisExportExcelService } from './inventory-analysis-export-excel.service';
 import { InventoryAnalysisExportPdfService } from './inventory-analysis-export-pdf.service';
 import { RecentArrivalsPdfService } from './recent-arrivals-pdf.service';
+import { CreateDamagePairDto, UpdateDamagePairDto } from './dto/damage-pair.dto';
 
 @ApiTags('Inventory Analysis')
 @ApiBearerAuth()
@@ -103,6 +106,32 @@ export class InventoryAnalysisController {
   @ApiQuery({ name: 'to', required: true })
   getManagerSummary(@Query('from') from: string, @Query('to') to: string) {
     return this.service.getManagerSummary(from, to);
+  }
+
+  @Get('damage-pairs')
+  listDamagePairs() {
+    return this.service.listDamagePairs();
+  }
+
+  @Post('damage-pairs')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN', 'SUPERVISOR', 'AUDITOR', 'WAREHOUSE')
+  createDamagePair(@Body() dto: CreateDamagePairDto) {
+    return this.service.createDamagePair(dto);
+  }
+
+  @Patch('damage-pairs/:id')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN', 'SUPERVISOR', 'AUDITOR', 'WAREHOUSE')
+  updateDamagePair(@Param('id') id: string, @Body() dto: UpdateDamagePairDto) {
+    return this.service.updateDamagePair(id, dto);
+  }
+
+  @Delete('damage-pairs/:id')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN', 'SUPERVISOR', 'AUDITOR', 'WAREHOUSE')
+  deleteDamagePair(@Param('id') id: string) {
+    return this.service.deleteDamagePair(id);
   }
 
   @Get('purchase-suggestions')
