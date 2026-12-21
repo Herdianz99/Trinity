@@ -212,7 +212,7 @@ const menuSections: MenuSection[] = [
         label: 'Recién llegados',
         href: '/inventory/arrivals',
         icon: <PackagePlus size={18} />,
-        permission: ['sales', 'inventory-consult', 'purchases', 'exhibition', 'almacen'],
+        permission: ['sales', 'inventory-consult', 'purchases', 'exhibicion', 'almacen'],
       },
       { label: 'Bitácora de precios', href: '/inventory/price-log', icon: <History size={18} />, permission: 'bitacora-precios', strictPermission: true },
     ],
@@ -360,6 +360,7 @@ const menuSections: MenuSection[] = [
     items: [
       { label: 'Exhibición', href: '/exhibition', icon: <Store size={18} /> },
       { label: 'Pendientes', href: '/exhibition/pendientes', icon: <Clock size={18} /> },
+      { label: 'Recién llegados', href: '/inventory/arrivals', icon: <PackagePlus size={18} /> },
       { label: 'Reporte', href: '/exhibition/reporte', icon: <BarChart3 size={18} /> },
     ],
   },
