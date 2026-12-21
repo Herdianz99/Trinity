@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as PDFDocument from 'pdfkit';
 import * as XLSX from 'xlsx';
@@ -73,23 +74,97 @@ export class InvoicePdfService {
 
   // Reporte en Excel de ventas SIN detalle de artículos (1 fila por factura).
   // Respeta los mismos filtros activos del listado /sales/invoices.
+  // Usa una sola consulta SQL con LEFT JOINs para evitar el límite de 32.767 bind variables
+  // de PostgreSQL que alcanza Prisma cuando hay decenas de miles de facturas sin filtro de fecha.
   async generateSalesSummaryXlsx(filters: InvoiceReportFilters): Promise<Buffer> {
-    const where = this.buildReportWhere(filters);
-    const invoices = await this.prisma.invoice.findMany({
-      where,
-      include: {
-        customer: { select: { name: true, rif: true } },
-        seller: { select: { name: true } },
-        cashRegister: { select: { name: true } },
-        serie: { select: { name: true } },
-        _count: { select: { items: true } },
-        creditDebitNotes: {
-          where: { type: 'NCV', status: 'POSTED' },
-          select: { totalUsd: true, totalBs: true },
-        },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+    const validStatuses = new Set(['PENDING', 'PAID', 'PARTIAL_RETURN', 'RETURNED', 'CANCELLED']);
+    const validPaymentTypes = new Set(['CASH', 'CREDIT']);
+    const statusFilter = filters.status && validStatuses.has(filters.status) ? filters.status : null;
+    const paymentTypeFilter =
+      filters.paymentType && validPaymentTypes.has(filters.paymentType) ? filters.paymentType : null;
+    const search = filters.search?.trim();
+    const like = search ? `%${search}%` : null;
+    const fromDate = filters.from ? caracasDayStart(filters.from) : null;
+    const toDate = filters.to ? caracasDayEnd(filters.to) : null;
+
+    type SummaryRow = {
+      createdAt: Date;
+      number: string | null;
+      fiscalNumber: string | null;
+      serieName: string | null;
+      cashRegisterName: string | null;
+      customerName: string | null;
+      customerRif: string | null;
+      sellerName: string | null;
+      paymentType: string;
+      status: string;
+      itemsCount: number;
+      subtotalUsd: number;
+      ivaUsd: number;
+      igtfUsd: number;
+      totalUsd: number;
+      returnedUsd: number;
+      exchangeRate: number;
+      totalBs: number;
+      returnedBs: number;
+    };
+
+    const invoices = await this.prisma.$queryRaw<SummaryRow[]>(Prisma.sql`
+      SELECT
+        i."createdAt",
+        i.number,
+        i."fiscalNumber",
+        se.name AS "serieName",
+        cr.name AS "cashRegisterName",
+        c.name AS "customerName",
+        c.rif AS "customerRif",
+        s.name AS "sellerName",
+        i."paymentType"::text AS "paymentType",
+        i.status::text AS status,
+        COALESCE(ic."itemsCount", 0)::int AS "itemsCount",
+        COALESCE(i."subtotalUsd", 0)::double precision AS "subtotalUsd",
+        COALESCE(i."ivaUsd", 0)::double precision AS "ivaUsd",
+        COALESCE(i."igtfUsd", 0)::double precision AS "igtfUsd",
+        COALESCE(i."totalUsd", 0)::double precision AS "totalUsd",
+        COALESCE(ncv."returnedUsd", 0)::double precision AS "returnedUsd",
+        COALESCE(i."exchangeRate", 0)::double precision AS "exchangeRate",
+        COALESCE(i."totalBs", 0)::double precision AS "totalBs",
+        COALESCE(ncv."returnedBs", 0)::double precision AS "returnedBs"
+      FROM "Invoice" i
+      LEFT JOIN "Customer" c ON c.id = i."customerId"
+      LEFT JOIN "Seller" s ON s.id = i."sellerId"
+      LEFT JOIN "CashRegister" cr ON cr.id = i."cashRegisterId"
+      LEFT JOIN "Serie" se ON se.id = i."serieId"
+      LEFT JOIN (
+        SELECT "invoiceId", COUNT(*)::int AS "itemsCount"
+        FROM "InvoiceItem"
+        GROUP BY "invoiceId"
+      ) ic ON ic."invoiceId" = i.id
+      LEFT JOIN (
+        SELECT
+          "invoiceId",
+          COALESCE(SUM("totalUsd"), 0)::double precision AS "returnedUsd",
+          COALESCE(SUM("totalBs"), 0)::double precision AS "returnedBs"
+        FROM "CreditDebitNote"
+        WHERE type = 'NCV' AND status = 'POSTED' AND "invoiceId" IS NOT NULL
+        GROUP BY "invoiceId"
+      ) ncv ON ncv."invoiceId" = i.id
+      WHERE i.type = 'SALE'
+        ${statusFilter
+          ? Prisma.sql`AND i.status = ${statusFilter}::"InvoiceStatus"`
+          : Prisma.sql`AND i.status IN ('PAID', 'PARTIAL_RETURN', 'RETURNED')`}
+        ${paymentTypeFilter
+          ? Prisma.sql`AND i."paymentType" = ${paymentTypeFilter}::"InvoicePaymentType"`
+          : Prisma.empty}
+        ${filters.sellerId ? Prisma.sql`AND i."sellerId" = ${filters.sellerId}` : Prisma.empty}
+        ${filters.groupOnly === 'true' ? Prisma.sql`AND c."isGroupCompany" = true` : Prisma.empty}
+        ${like
+          ? Prisma.sql`AND (i.number ILIKE ${like} OR i."fiscalNumber" ILIKE ${like} OR c.name ILIKE ${like} OR c.rif ILIKE ${like})`
+          : Prisma.empty}
+        ${fromDate ? Prisma.sql`AND i."createdAt" >= ${fromDate}` : Prisma.empty}
+        ${toDate ? Prisma.sql`AND i."createdAt" <= ${toDate}` : Prisma.empty}
+      ORDER BY i."createdAt" ASC
+    `);
 
     const fmtDateVe = (d: Date) =>
       new Intl.DateTimeFormat('es-VE', {
@@ -119,12 +194,8 @@ export class InvoicePdfService {
 
     const rows: Record<string, string | number>[] = invoices.map((inv) => {
       const createdAt = new Date(inv.createdAt);
-      const returnedUsd = round2(
-        inv.creditDebitNotes.reduce((acc, n) => acc + (Number(n.totalUsd) || 0), 0),
-      );
-      const returnedBs = round2(
-        inv.creditDebitNotes.reduce((acc, n) => acc + (Number(n.totalBs) || 0), 0),
-      );
+      const returnedUsd = round2(inv.returnedUsd || 0);
+      const returnedBs = round2(inv.returnedBs || 0);
       const subtotalUsd = round2(inv.subtotalUsd || 0);
       const ivaUsd = round2(inv.ivaUsd || 0);
       const igtfUsd = round2(inv.igtfUsd || 0);
@@ -132,7 +203,7 @@ export class InvoicePdfService {
       const netUsd = round2(totalUsd - returnedUsd);
       const totalBs = round2(inv.totalBs || 0);
       const netBs = round2(totalBs - returnedBs);
-      const itemsCount = inv._count?.items ?? 0;
+      const itemsCount = Number(inv.itemsCount) || 0;
 
       sumItems += itemsCount;
       sumSubtotalUsd += subtotalUsd;
@@ -149,11 +220,11 @@ export class InvoicePdfService {
         'Hora': fmtTimeVe(createdAt),
         'N° Factura': inv.number || '',
         'N° Fiscal': inv.fiscalNumber || '',
-        'Serie': inv.serie?.name || '',
-        'Caja': inv.cashRegister?.name || '',
-        'Cliente': inv.customer?.name || 'Cliente de Contado',
-        'RIF / Cédula': inv.customer?.rif || '',
-        'Vendedor': inv.seller?.name || 'Sin vendedor',
+        'Serie': inv.serieName || '',
+        'Caja': inv.cashRegisterName || '',
+        'Cliente': inv.customerName || 'Cliente de Contado',
+        'RIF / Cédula': inv.customerRif || '',
+        'Vendedor': inv.sellerName || 'Sin vendedor',
         'Tipo Pago': PAYMENT_TYPE_LABELS[inv.paymentType] || inv.paymentType,
         'Estado': STATUS_LABELS[inv.status] || inv.status,
         'Ítems': itemsCount,
