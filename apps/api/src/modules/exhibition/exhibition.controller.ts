@@ -11,6 +11,7 @@ import { PlaceItemDto } from './dto/place-item.dto';
 import { RemoveItemDto } from './dto/remove-item.dto';
 import { QueryProductsDto } from './dto/query-products.dto';
 import { QueryActivityDto } from './dto/query-activity.dto';
+import { QueryPendingDto } from './dto/query-pending.dto';
 
 @ApiTags('exhibition')
 @ApiBearerAuth()
@@ -72,6 +73,69 @@ export class ExhibitionController {
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': 'inline; filename="exhibicion.pdf"',
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Get('pending')
+  findPending(@Query() query: QueryPendingDto) {
+    return this.service.findPending(query);
+  }
+
+  @Get('pending/xlsx')
+  async pendingXlsx(@Query() query: QueryPendingDto, @Res() res: Response) {
+    const result = await this.service.findPending(query, { paginate: false });
+    const excludedIds = new Set(
+      (query.excludePrintAreaIds || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const excludedAreaNames = result.printAreas
+      .filter((a) => excludedIds.has(a.id) || (query.excludeDefaultAreas === 'true' && a.excludedByDefault))
+      .map((a) => a.name);
+    const buffer = this.report.buildPendingXlsx(result.data, {
+      salesWindow: result.salesWindow,
+      sort: result.sort,
+      excludedAreaNames,
+      zeroSalesOnly: query.zeroSalesOnly === 'true',
+      minDays: Number(query.minDays) || 0,
+      includeWithoutPurchase: query.includeWithoutPurchase === 'true',
+      search: query.search?.trim() || undefined,
+    });
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': 'attachment; filename="pendientes-exhibicion.xlsx"',
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Get('pending/pdf')
+  async pendingPdf(@Query() query: QueryPendingDto, @Res() res: Response) {
+    const result = await this.service.findPending(query, { paginate: false });
+    const excludedIds = new Set(
+      (query.excludePrintAreaIds || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    const excludedAreaNames = result.printAreas
+      .filter((a) => excludedIds.has(a.id) || (query.excludeDefaultAreas === 'true' && a.excludedByDefault))
+      .map((a) => a.name);
+    const buffer = await this.report.buildPendingPdf(result.data, {
+      salesWindow: result.salesWindow,
+      sort: result.sort,
+      excludedAreaNames,
+      zeroSalesOnly: query.zeroSalesOnly === 'true',
+      minDays: Number(query.minDays) || 0,
+      includeWithoutPurchase: query.includeWithoutPurchase === 'true',
+      search: query.search?.trim() || undefined,
+    });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': 'inline; filename="pendientes-exhibicion.pdf"',
       'Content-Length': buffer.length,
     });
     res.end(buffer);

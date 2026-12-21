@@ -1,12 +1,26 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { caracasDayStart, caracasDayEnd } from '../../common/timezone';
+import { caracasDayStart, caracasDayEnd, caracasToday, caracasParts } from '../../common/timezone';
 import { productSearchTsQuery } from '../../common/product-search';
 import { PlaceItemDto } from './dto/place-item.dto';
 import { RemoveItemDto } from './dto/remove-item.dto';
 import { QueryProductsDto } from './dto/query-products.dto';
 import { QueryActivityDto } from './dto/query-activity.dto';
+import { QueryPendingDto } from './dto/query-pending.dto';
+import {
+  isDefaultExcludedPrintAreaName,
+  resolveProductPrintAreaId,
+  calendarDaysBetweenYmd,
+  classifyPendingUrgency,
+  sortPendingItems,
+  summarizePendingItems,
+  filterPendingQuick,
+  type PendingExhibitionItem,
+  type PendingSalesWindow,
+  type PendingSortMode,
+  type PrintAreaOption,
+} from './exhibition-pending.rules';
 
 @Injectable()
 export class ExhibitionService {
@@ -267,5 +281,289 @@ export class ExhibitionService {
     }));
 
     return { currentlyExhibited, placedCount, removedCount, autoRemovedCount, avgDaysExhibited, top };
+  }
+
+  private subtractCaracasDaysYmd(todayYmd: string, days: number): string {
+    const [y, m, d] = todayYmd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d - days));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  }
+
+  /**
+   * Cola priorizada de articulos NO exhibidos con existencia > 0.
+   * Nunca expone costos (costUsd) — pensado para personal de exhibicion/almacen.
+   */
+  async findPending(query: QueryPendingDto, opts: { paginate?: boolean } = {}) {
+    const paginate = opts.paginate !== false;
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(200, Math.max(1, Number(query.limit) || 50));
+    const salesWindow: PendingSalesWindow = query.salesWindow || 'since_purchase';
+    const sortMode: PendingSortMode = query.sort || 'priority';
+    const includeWithoutPurchase = query.includeWithoutPurchase === 'true';
+    const zeroSalesOnly = query.zeroSalesOnly === 'true';
+    const minDays = query.minDays && query.minDays > 0 ? Number(query.minDays) : 0;
+
+    // 1. Zonas de impresion (PrintArea) activas y fallback igual que buildPrintAreaGroups
+    const areas = await this.prisma.printArea.findMany({
+      where: { isActive: true },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, name: true, isDefault: true },
+    });
+    const defaultArea = areas.find((a) => a.isDefault) ?? areas[0] ?? null;
+    const fallbackAreaId = defaultArea?.id ?? null;
+    const areaMap = new Map(areas.map((a) => [a.id, a]));
+
+    // 2. Busqueda full-text + codigos/refs si aplica
+    let searchIds: string[] | null = null;
+    const search = query.search?.trim();
+    if (search) {
+      const tsq = productSearchTsQuery(search);
+      const like = `%${search}%`;
+      const found = await this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Product"
+        WHERE "searchVector" @@ to_tsquery('spanish', ${tsq})
+        OR code ILIKE ${like}
+        OR barcode ILIKE ${like}
+        OR "supplierRef" ILIKE ${like}
+        OR "otherCode" ILIKE ${like}
+      `;
+      searchIds = found.map((r) => r.id);
+      if (searchIds.length === 0) {
+        const printAreas: PrintAreaOption[] = areas.map((a) => ({
+          id: a.id,
+          name: a.name,
+          isDefault: a.isDefault,
+          excludedByDefault: isDefaultExcludedPrintAreaName(a.name),
+          pendingCount: 0,
+        }));
+        return {
+          data: [] as PendingExhibitionItem[],
+          summary: { total: 0, zeroSales: 0, over15Days: 0, over30Days: 0, totalStockUnits: 0 },
+          printAreas,
+          categories: [] as { id: string; name: string; count: number }[],
+          salesWindow,
+          sort: sortMode,
+          meta: { total: 0, page, limit, totalPages: 0 },
+        };
+      }
+    }
+
+    // 3. Productos no exhibidos con existencia > 0 y su ultima compra PURCHASE
+    type RawCandidate = {
+      id: string;
+      code: string;
+      name: string;
+      barcode: string | null;
+      supplierRef: string | null;
+      warehouseLocation: string | null;
+      totalStock: number;
+      priceDetal: number;
+      categoryId: string | null;
+      categoryName: string | null;
+      categoryPrintAreaId: string | null;
+      brandId: string | null;
+      brandName: string | null;
+      lastPurchaseAt: Date | null;
+      lastPurchaseRef: string | null;
+      lastPurchaseQty: number | null;
+      everExhibited: boolean;
+    };
+
+    const rawCandidates = await this.prisma.$queryRaw<RawCandidate[]>(Prisma.sql`
+      WITH stock_totals AS (
+        SELECT "productId", SUM(quantity)::double precision AS "totalStock"
+        FROM "Stock"
+        GROUP BY "productId"
+        HAVING SUM(quantity) > 0
+      ),
+      last_purchases AS (
+        SELECT DISTINCT ON ("productId")
+          "productId",
+          "createdAt" AS "lastPurchaseAt",
+          reference AS "lastPurchaseRef",
+          quantity::double precision AS "lastPurchaseQty"
+        FROM "StockMovement"
+        WHERE type = 'PURCHASE'
+        ORDER BY "productId", "createdAt" DESC
+      )
+      SELECT
+        p.id,
+        p.code,
+        p.name,
+        p.barcode,
+        p."supplierRef",
+        p.location AS "warehouseLocation",
+        st."totalStock",
+        p."priceDetal"::double precision AS "priceDetal",
+        p."categoryId",
+        c.name AS "categoryName",
+        c."printAreaId" AS "categoryPrintAreaId",
+        p."brandId",
+        b.name AS "brandName",
+        lp."lastPurchaseAt",
+        lp."lastPurchaseRef",
+        lp."lastPurchaseQty",
+        EXISTS (SELECT 1 FROM "ExhibitionEntry" ee WHERE ee."productId" = p.id) AS "everExhibited"
+      FROM "Product" p
+      INNER JOIN stock_totals st ON st."productId" = p.id
+      LEFT JOIN last_purchases lp ON lp."productId" = p.id
+      LEFT JOIN "Category" c ON c.id = p."categoryId"
+      LEFT JOIN "Brand" b ON b.id = p."brandId"
+      WHERE p."isActive" = true
+        AND p."isService" = false
+        AND p."isExhibited" = false
+        ${includeWithoutPurchase ? Prisma.empty : Prisma.sql`AND lp."lastPurchaseAt" IS NOT NULL`}
+        ${query.categoryId ? Prisma.sql`AND p."categoryId" = ${query.categoryId}` : Prisma.empty}
+        ${query.brandId ? Prisma.sql`AND p."brandId" = ${query.brandId}` : Prisma.empty}
+        ${searchIds ? Prisma.sql`AND p.id = ANY(${searchIds}::text[])` : Prisma.empty}
+    `);
+
+    // 4. Resolver zona de impresion efectiva y contar pendientes por zona (antes de excluir zonas)
+    const countByArea = new Map<string, number>();
+    const withArea = rawCandidates.map((r) => {
+      const effectiveAreaId = resolveProductPrintAreaId(r.categoryPrintAreaId, fallbackAreaId);
+      if (effectiveAreaId) {
+        countByArea.set(effectiveAreaId, (countByArea.get(effectiveAreaId) ?? 0) + 1);
+      }
+      return { ...r, effectiveAreaId };
+    });
+
+    const printAreas: PrintAreaOption[] = areas.map((a) => ({
+      id: a.id,
+      name: a.name,
+      isDefault: a.isDefault,
+      excludedByDefault: isDefaultExcludedPrintAreaName(a.name),
+      pendingCount: countByArea.get(a.id) ?? 0,
+    }));
+
+    // 5. Filtrar zonas excluidas
+    const excludedSet = new Set<string>();
+    if (query.excludePrintAreaIds) {
+      for (const rawId of query.excludePrintAreaIds.split(',')) {
+        const trimmed = rawId.trim();
+        if (trimmed) excludedSet.add(trimmed);
+      }
+    }
+    if (query.excludeDefaultAreas === 'true') {
+      for (const a of printAreas) {
+        if (a.excludedByDefault) excludedSet.add(a.id);
+      }
+    }
+
+    const candidates = withArea.filter(
+      (r) => !r.effectiveAreaId || !excludedSet.has(r.effectiveAreaId),
+    );
+
+    // Categorias disponibles en el conjunto (para filtro en UI)
+    const catCountMap = new Map<string, { id: string; name: string; count: number }>();
+    for (const c of candidates) {
+      if (c.categoryId && c.categoryName) {
+        const prev = catCountMap.get(c.categoryId);
+        if (prev) prev.count++;
+        else catCountMap.set(c.categoryId, { id: c.categoryId, name: c.categoryName, count: 1 });
+      }
+    }
+    const categories = Array.from(catCountMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+    // 6. Calcular ventas netas para los candidatos segun la ventana elegida (en 1 sola consulta)
+    const todayYmd = caracasToday();
+    const salesMap = new Map<string, number>();
+
+    if (candidates.length > 0) {
+      const candidateIds = candidates.map((c) => c.id);
+
+      if (salesWindow === 'since_purchase') {
+        const fallback30dStart = caracasDayStart(this.subtractCaracasDaysYmd(todayYmd, 30));
+        const sinceDates = candidates.map((c) =>
+          c.lastPurchaseAt ? new Date(c.lastPurchaseAt) : fallback30dStart,
+        );
+        const salesRows = await this.prisma.$queryRaw<{ productId: string; unitsSold: number }[]>(Prisma.sql`
+          SELECT
+            ii."productId",
+            COALESCE(SUM(GREATEST(ii.quantity - COALESCE(ii."returnedQty", 0), 0)), 0)::double precision AS "unitsSold"
+          FROM UNNEST(${candidateIds}::text[], ${sinceDates}::timestamptz[]) AS t(pid, since_at)
+          INNER JOIN "InvoiceItem" ii ON ii."productId" = t.pid
+          INNER JOIN "Invoice" i ON i.id = ii."invoiceId"
+          WHERE i.type = 'SALE'
+            AND i.status IN ('PAID', 'PARTIAL_RETURN')
+            AND i."createdAt" >= t.since_at
+          GROUP BY ii."productId"
+        `);
+        for (const s of salesRows) salesMap.set(s.productId, Number(s.unitsSold) || 0);
+      } else {
+        const windowDays = salesWindow === '30d' ? 30 : salesWindow === '60d' ? 60 : 90;
+        const windowStart = caracasDayStart(this.subtractCaracasDaysYmd(todayYmd, windowDays));
+        const salesRows = await this.prisma.$queryRaw<{ productId: string; unitsSold: number }[]>(Prisma.sql`
+          SELECT
+            ii."productId",
+            COALESCE(SUM(GREATEST(ii.quantity - COALESCE(ii."returnedQty", 0), 0)), 0)::double precision AS "unitsSold"
+          FROM "InvoiceItem" ii
+          INNER JOIN "Invoice" i ON i.id = ii."invoiceId"
+          WHERE ii."productId" = ANY(${candidateIds}::text[])
+            AND i.type = 'SALE'
+            AND i.status IN ('PAID', 'PARTIAL_RETURN')
+            AND i."createdAt" >= ${windowStart}
+          GROUP BY ii."productId"
+        `);
+        for (const s of salesRows) salesMap.set(s.productId, Number(s.unitsSold) || 0);
+      }
+    }
+
+    // 7. Construir items enriquecidos (sin costUsd)
+    const baseItems: PendingExhibitionItem[] = candidates.map((r) => {
+      const lastPurchaseDate = r.lastPurchaseAt ? new Date(r.lastPurchaseAt) : null;
+      const lastPurchaseYmd = lastPurchaseDate ? caracasParts(lastPurchaseDate).ymd : null;
+      const daysSincePurchase = lastPurchaseYmd
+        ? calendarDaysBetweenYmd(lastPurchaseYmd, todayYmd)
+        : null;
+      const unitsSold = Math.round((salesMap.get(r.id) ?? 0) * 100) / 100;
+      const area = r.effectiveAreaId ? areaMap.get(r.effectiveAreaId) : null;
+
+      return {
+        id: r.id,
+        code: r.code,
+        name: r.name,
+        barcode: r.barcode,
+        supplierRef: r.supplierRef,
+        warehouseLocation: r.warehouseLocation,
+        totalStock: Math.round(Number(r.totalStock) * 100) / 100,
+        priceDetal: Math.round(Number(r.priceDetal) * 100) / 100,
+        categoryId: r.categoryId,
+        categoryName: r.categoryName,
+        brandId: r.brandId,
+        brandName: r.brandName,
+        printAreaId: r.effectiveAreaId,
+        printAreaName: area?.name ?? null,
+        lastPurchaseAt: lastPurchaseDate ? lastPurchaseDate.toISOString() : null,
+        lastPurchaseYmd,
+        lastPurchaseRef: r.lastPurchaseRef,
+        lastPurchaseQty: r.lastPurchaseQty !== null ? Math.round(Number(r.lastPurchaseQty) * 100) / 100 : null,
+        daysSincePurchase,
+        urgency: classifyPendingUrgency(daysSincePurchase),
+        unitsSold,
+        everExhibited: Boolean(r.everExhibited),
+      };
+    });
+
+    // 8. KPIs sobre la base antes de filtros rapidos (para que las tarjetas sigan siendo clickeables)
+    const summary = summarizePendingItems(baseItems);
+
+    // 9. Filtros rapidos + ordenamiento
+    const quickFiltered = filterPendingQuick(baseItems, { zeroSalesOnly, minDays });
+    const sorted = sortPendingItems(quickFiltered, sortMode);
+
+    const total = sorted.length;
+    const totalPages = Math.ceil(total / limit);
+    const data = paginate ? sorted.slice((page - 1) * limit, page * limit) : sorted;
+
+    return {
+      data,
+      summary,
+      printAreas,
+      categories,
+      salesWindow,
+      sort: sortMode,
+      meta: { total, page, limit, totalPages },
+    };
   }
 }

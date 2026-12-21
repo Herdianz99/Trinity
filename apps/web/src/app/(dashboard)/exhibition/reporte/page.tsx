@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { BarChart3, Download, FileText, Loader2 } from 'lucide-react';
+import Link from 'next/link';
+import { BarChart3, Download, FileText, Loader2, Clock } from 'lucide-react';
 
 interface Entry {
   id: string;
@@ -87,14 +88,22 @@ export default function ExhibitionReportPage() {
 
   return (
     <div>
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-green-500/10 border border-green-500/20">
-          <BarChart3 size={22} className="text-green-400" />
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-green-500/10 border border-green-500/20">
+            <BarChart3 size={22} className="text-green-400" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold text-white">Reporte de Exhibición</h1>
+            <p className="text-sm text-slate-400">Actividad por rango de fechas</p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl font-bold text-white">Reporte de Exhibición</h1>
-          <p className="text-sm text-slate-400">Actividad por rango de fechas</p>
-        </div>
+        <Link
+          href="/exhibition/pendientes"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-sm"
+        >
+          <Clock size={15} /> Pendientes por exhibir
+        </Link>
       </div>
 
       {/* Rango */}

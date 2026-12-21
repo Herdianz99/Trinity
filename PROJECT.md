@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 211 (2026-12-21) — Reporte accionable "Pendientes por exhibir" (`/exhibition/pendientes`)
+- **Spec y plan:** `docs/superpowers/specs/2026-12-21-exhibicion-pendientes-design.md` y `docs/superpowers/plans/2026-12-21-exhibicion-pendientes.md`.
+- **Motor puro y pruebas (`apps/api/src/modules/exhibition/exhibition-pending.rules.ts` + `exhibition-pending.rules.check.ts` 8/8 OK):** resolución de zona de despacho (`PrintArea`) igual que las comandas, exclusión automática por defecto de zonas tipo `"Despacho Externo"` sin migraciones de BD, cálculo de días calendario Caracas desde la última compra (`PURCHASE`), urgencia (`+15d`/`+30d`), KPIs y ordenamientos (`priority`: 0 ventas + más antiguos primero, `oldest`, `least_sold`).
+- **API y exportación (`exhibition.service.ts`, `exhibition.controller.ts`, `exhibition-report.service.ts`, `dto/query-pending.dto.ts`):** `GET /exhibition/pending`, `/xlsx` y `/pdf` bajo `@RequireModule('exhibicion')` con consultas SQL agregadas (sin N+1 ni exposición de `costUsd`), ventas netas desde la última compra o en `30d`/`60d`/`90d`, y PDF carta vertical con casilla `[ ]` y ubicación en almacén para trabajo en piso.
+- **Web (`/exhibition/pendientes`, `place-exhibition-modal.tsx`, `sidebar.tsx`, `middleware.ts`):** nueva entrada `EXHIBICIÓN → Pendientes`, guarda `['/exhibition', ['exhibicion']]` en middleware, KPIs clickeables, chips interactivos de zonas de despacho persistidos en `localStorage`, acción directa **"Exhibir"** reutilizando el modal compartido con recarga silenciosa, y enlaces cruzados desde `/exhibition` y `/exhibition/reporte`.
+
 #### Sesión 210 (2026-12-19) — Fondo diferencial (acumulador de brecha y ajuste por pago en divisa en KPI de Ganancia)
 - **Spec y plan:** `docs/superpowers/specs/2026-12-19-fondo-diferencial-brecha-design.md` y `docs/superpowers/plans/2026-12-19-fondo-diferencial-brecha.md`.
 - **BD (migración idempotente `20261219180000_differential_fund_divisa_discount` + `deploy/fix-schema.sql`):** `CompanyConfig.divisaDiscountPct` (default `0`, opt-in por empresa) e `InvoiceItem.bregaPct` (snapshot de brecha efectiva al facturar).

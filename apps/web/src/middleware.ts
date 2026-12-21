@@ -46,6 +46,7 @@ const ROUTE_PERMISSION_MAP: [string, string[]][] = [
   ['/fiscal', ['fiscal']],
   ['/incidents', ['incidents']],
   ['/camiones', ['camiones']],
+  ['/exhibition', ['exhibicion']],
   ['/settings', ['settings']],
   ['/config', ['settings']],
   ['/users', ['settings']],

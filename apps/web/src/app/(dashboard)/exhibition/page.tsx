@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Store, Search, Plus, X, Loader2, History, Camera, ChevronLeft, ChevronRight } from 'lucide-react';
+import Link from 'next/link';
+import { Store, Search, Plus, X, Loader2, History, Camera, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
 import { BarcodeScanner } from '@/components/barcode-scanner';
+import { PlaceExhibitionModal, ExhibitionHistoryModal } from './_components/place-exhibition-modal';
 
 interface Prod {
   id: string;
@@ -19,27 +21,12 @@ interface Prod {
   brand: { id: string; name: string } | null;
 }
 
-interface HistEntry {
-  id: string;
-  action: 'PLACED' | 'REMOVED';
-  quantity: number;
-  isAutomatic: boolean;
-  location: string | null;
-  reason: string | null;
-  note: string | null;
-  createdAt: string;
-  createdBy: { name: string } | null;
-}
-
 const REASONS = [
   { value: 'SOLD', label: 'Vendido' },
   { value: 'DAMAGED', label: 'Dañado' },
   { value: 'ROTATION', label: 'Rotación' },
   { value: 'OTHER', label: 'Otro' },
 ];
-const REASON_LABEL: Record<string, string> = {
-  SOLD: 'Vendido', DAMAGED: 'Dañado', ROTATION: 'Rotación', OTHER: 'Otro',
-};
 
 export default function ExhibitionPage() {
   const [rows, setRows] = useState<Prod[]>([]);
@@ -56,8 +43,6 @@ export default function ExhibitionPage() {
 
   // Modal poner
   const [placeTarget, setPlaceTarget] = useState<Prod | null>(null);
-  const [placeLocation, setPlaceLocation] = useState('');
-  const [placeQty, setPlaceQty] = useState('1');
   // Modal retirar
   const [removeTarget, setRemoveTarget] = useState<Prod | null>(null);
   const [removeReason, setRemoveReason] = useState('OTHER');
@@ -65,8 +50,6 @@ export default function ExhibitionPage() {
   const [removeQty, setRemoveQty] = useState('');
   // Modal historial
   const [historyTarget, setHistoryTarget] = useState<Prod | null>(null);
-  const [historyEntries, setHistoryEntries] = useState<HistEntry[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
 
   useEffect(() => { document.title = 'Exhibición | Trinity ERP'; }, []);
 
@@ -99,29 +82,6 @@ export default function ExhibitionPage() {
     if (message) { const t = setTimeout(() => setMessage(null), 4000); return () => clearTimeout(t); }
   }, [message]);
 
-  async function confirmPlace() {
-    if (!placeTarget) return;
-    const target = placeTarget;
-    const loc = placeLocation.trim() || null;
-    const qty = parseInt(placeQty, 10);
-    if (!qty || qty < 1) { setMessage({ type: 'error', text: 'Cantidad inválida' }); return; }
-    setProcessing(true);
-    try {
-      const res = await fetch('/api/proxy/exhibition/place', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productId: target.id, quantity: qty, location: loc || undefined }),
-      });
-      if (!res.ok) throw new Error((await res.json()).message || 'Error');
-      // Refresca la lista en su lugar (silent) para reflejar cantidad y existencia reales.
-      await fetchRows(true);
-      setMessage({ type: 'success', text: `${qty} u. puesta(s) en exhibición` });
-      setPlaceTarget(null); setPlaceLocation(''); setPlaceQty('1');
-    } catch (e: any) {
-      setMessage({ type: 'error', text: e.message });
-    } finally { setProcessing(false); }
-  }
-
   async function confirmRemove() {
     if (!removeTarget) return;
     const target = removeTarget;
@@ -147,29 +107,28 @@ export default function ExhibitionPage() {
     } finally { setProcessing(false); }
   }
 
-  async function openHistory(p: Prod) {
-    setHistoryTarget(p); setHistoryLoading(true); setHistoryEntries([]);
-    try {
-      const res = await fetch(`/api/proxy/exhibition/products/${p.id}/history`);
-      const data = await res.json();
-      setHistoryEntries(data.entries || []);
-    } finally { setHistoryLoading(false); }
-  }
-
   return (
     <div>
-      <div className="flex items-center gap-3 mb-6">
-        <div className="p-2.5 rounded-xl bg-green-500/10 border border-green-500/20">
-          <Store size={22} className="text-green-400" />
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-green-500/10 border border-green-500/20">
+            <Store size={22} className="text-green-400" />
+          </div>
+          <div>
+            <h1 className="text-2xl font-bold text-white">Exhibición</h1>
+            <p className="text-sm text-slate-400">
+              {total.toLocaleString('es-VE')}{' '}
+              {exhibitedFilter === 'yes' ? 'exhibidos' : exhibitedFilter === 'no' ? 'no exhibidos' : 'artículos'}
+              {search ? ' (filtrado)' : ''}
+            </p>
+          </div>
         </div>
-        <div>
-          <h1 className="text-2xl font-bold text-white">Exhibición</h1>
-          <p className="text-sm text-slate-400">
-            {total.toLocaleString('es-VE')}{' '}
-            {exhibitedFilter === 'yes' ? 'exhibidos' : exhibitedFilter === 'no' ? 'no exhibidos' : 'artículos'}
-            {search ? ' (filtrado)' : ''}
-          </p>
-        </div>
+        <Link
+          href="/exhibition/pendientes"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-amber-300 text-sm"
+        >
+          <Clock size={15} /> Pendientes por exhibir
+        </Link>
       </div>
 
       {/* Filtros */}
@@ -249,7 +208,7 @@ export default function ExhibitionPage() {
                     <td className="px-4 py-2.5 text-center whitespace-nowrap">
                       {p.isExhibited ? (
                         <>
-                          <button onClick={() => { setPlaceTarget(p); setPlaceLocation(p.exhibitionLocation || ''); setPlaceQty('1'); }} className="px-2.5 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
+                          <button onClick={() => setPlaceTarget(p)} className="px-2.5 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
                             <Plus size={13} /> Añadir
                           </button>
                           <button onClick={() => { setRemoveTarget(p); setRemoveQty(''); }} className="ml-1.5 px-2.5 py-1.5 rounded-lg text-red-400 bg-red-500/10 hover:bg-red-500/20 text-xs">
@@ -257,11 +216,11 @@ export default function ExhibitionPage() {
                           </button>
                         </>
                       ) : (
-                        <button onClick={() => { setPlaceTarget(p); setPlaceLocation(''); setPlaceQty('1'); }} className="px-3 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
+                        <button onClick={() => setPlaceTarget(p)} className="px-3 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
                           <Plus size={14} /> Exhibir
                         </button>
                       )}
-                      <button onClick={() => openHistory(p)} title="Historial" className="ml-2 p-1.5 rounded-lg text-slate-400 hover:bg-slate-800">
+                      <button onClick={() => setHistoryTarget(p)} title="Historial" className="ml-2 p-1.5 rounded-lg text-slate-400 hover:bg-slate-800">
                         <History size={14} />
                       </button>
                     </td>
@@ -293,7 +252,7 @@ export default function ExhibitionPage() {
                 <div className="flex items-center gap-2 mt-3">
                   {p.isExhibited ? (
                     <>
-                      <button onClick={() => { setPlaceTarget(p); setPlaceLocation(p.exhibitionLocation || ''); setPlaceQty('1'); }} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
+                      <button onClick={() => setPlaceTarget(p)} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
                         <Plus size={16} /> Añadir
                       </button>
                       <button onClick={() => { setRemoveTarget(p); setRemoveQty(''); }} className="flex-1 px-3 py-2 rounded-lg text-red-400 bg-red-500/10 hover:bg-red-500/20 text-sm">
@@ -301,11 +260,11 @@ export default function ExhibitionPage() {
                       </button>
                     </>
                   ) : (
-                    <button onClick={() => { setPlaceTarget(p); setPlaceLocation(''); setPlaceQty('1'); }} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
+                    <button onClick={() => setPlaceTarget(p)} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
                       <Plus size={16} /> Exhibir
                     </button>
                   )}
-                  <button onClick={() => openHistory(p)} title="Historial" className="px-3 py-2 rounded-lg text-slate-400 bg-slate-800 hover:bg-slate-700">
+                  <button onClick={() => setHistoryTarget(p)} title="Historial" className="px-3 py-2 rounded-lg text-slate-400 bg-slate-800 hover:bg-slate-700">
                     <History size={16} />
                   </button>
                 </div>
@@ -349,30 +308,15 @@ export default function ExhibitionPage() {
       )}
 
       {/* Modal poner */}
-      {placeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setPlaceTarget(null)}>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-5 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold text-white">
-                {placeTarget.isExhibited ? 'Añadir a exhibición' : 'Exhibir'}: {placeTarget.name}
-              </h3>
-              <button onClick={() => setPlaceTarget(null)}><X size={18} className="text-slate-500" /></button>
-            </div>
-            <p className="text-xs text-slate-400 mb-3">
-              Existencia: <span className="text-slate-200">{placeTarget.totalStock}</span>
-              {placeTarget.isExhibited && <> · Ya exhibidas: <span className="text-green-400">{placeTarget.exhibitedQuantity}</span></>}
-              {' · '}Máx. a {placeTarget.isExhibited ? 'añadir' : 'exhibir'}: <span className="text-slate-200">{placeTarget.totalStock - placeTarget.exhibitedQuantity}</span>
-            </p>
-            <label className="block text-xs text-slate-500 mb-1">Cantidad a {placeTarget.isExhibited ? 'añadir' : 'exhibir'}</label>
-            <input type="number" min={1} max={placeTarget.totalStock - placeTarget.exhibitedQuantity} value={placeQty} onChange={(e) => setPlaceQty(e.target.value)} className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 mb-3" />
-            <label className="block text-xs text-slate-500 mb-1">Ubicación (opcional)</label>
-            <input value={placeLocation} onChange={(e) => setPlaceLocation(e.target.value)} placeholder="Ej. Vitrina 3, Entrada…" className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 mb-4" />
-            <button onClick={confirmPlace} disabled={processing} className="btn-primary w-full disabled:opacity-50">
-              {processing ? 'Guardando…' : 'Confirmar'}
-            </button>
-          </div>
-        </div>
-      )}
+      <PlaceExhibitionModal
+        target={placeTarget}
+        onClose={() => setPlaceTarget(null)}
+        onSuccess={async (qty) => {
+          await fetchRows(true);
+          setMessage({ type: 'success', text: `${qty} u. puesta(s) en exhibición` });
+        }}
+        onError={(msg) => setMessage({ type: 'error', text: msg })}
+      />
 
       {/* Modal retirar */}
       {removeTarget && (
@@ -400,41 +344,10 @@ export default function ExhibitionPage() {
       )}
 
       {/* Modal historial */}
-      {historyTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={() => setHistoryTarget(null)}>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-5 w-full max-w-lg max-h-[80vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-semibold text-white">Historial: {historyTarget.name}</h3>
-              <button onClick={() => setHistoryTarget(null)}><X size={18} className="text-slate-500" /></button>
-            </div>
-            {historyLoading ? (
-              <Loader2 className="animate-spin mx-auto text-slate-500" />
-            ) : historyEntries.length === 0 ? (
-              <p className="text-slate-500 text-sm">Sin movimientos.</p>
-            ) : (
-              <ul className="space-y-2 text-sm">
-                {historyEntries.map((e) => (
-                  <li key={e.id} className="flex justify-between gap-3 border-b border-slate-800/50 pb-1.5">
-                    <span className={e.action === 'PLACED' ? 'text-green-400' : 'text-red-400'}>
-                      {e.action === 'PLACED' ? 'Puesto' : 'Retirado'} {e.quantity} u.
-                      {e.location ? ` · ${e.location}` : ''}
-                      {e.reason ? ` · ${REASON_LABEL[e.reason] ?? e.reason}` : ''}
-                      {e.isAutomatic && (
-                        <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/25">
-                          Auto · existencia
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-slate-500 text-right shrink-0">
-                      {new Date(e.createdAt).toLocaleString('es-VE')}<br />{e.createdBy?.name || ''}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      )}
+      <ExhibitionHistoryModal
+        target={historyTarget}
+        onClose={() => setHistoryTarget(null)}
+      />
     </div>
   );
 }

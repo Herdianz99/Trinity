@@ -69,6 +69,7 @@ import {
   Bell,
   BellRing,
   Route,
+  Clock,
 } from 'lucide-react';
 import CompanySwitcher from '@/components/company-switcher';
 import OnlineOrdersAlert from '@/components/online-orders-alert';
@@ -358,6 +359,7 @@ const menuSections: MenuSection[] = [
     permission: 'exhibicion',
     items: [
       { label: 'Exhibición', href: '/exhibition', icon: <Store size={18} /> },
+      { label: 'Pendientes', href: '/exhibition/pendientes', icon: <Clock size={18} /> },
       { label: 'Reporte', href: '/exhibition/reporte', icon: <BarChart3 size={18} /> },
     ],
   },
