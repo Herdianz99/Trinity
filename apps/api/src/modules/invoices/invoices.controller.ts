@@ -71,14 +71,39 @@ export class InvoicesController {
     @Query('search') search: string,
     @Query('from') from: string,
     @Query('to') to: string,
+    @Query('groupOnly') groupOnly: string,
     @Res() res: Response,
   ) {
     const buffer = await this.pdfService.generateSellerReport({
-      status, paymentType, sellerId, search, from, to,
+      status, paymentType, sellerId, search, from, to, groupOnly,
     });
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': 'inline; filename="ventas-por-vendedor.pdf"',
+      'Content-Length': buffer.length,
+    });
+    res.end(buffer);
+  }
+
+  @Get('report/summary-xlsx')
+  async getSalesSummaryXlsx(
+    @Query('status') status: string,
+    @Query('paymentType') paymentType: string,
+    @Query('sellerId') sellerId: string,
+    @Query('search') search: string,
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('groupOnly') groupOnly: string,
+    @Res() res: Response,
+  ) {
+    const buffer = await this.pdfService.generateSalesSummaryXlsx({
+      status, paymentType, sellerId, search, from, to, groupOnly,
+    });
+    const suffix = from && to ? `-${from}_a_${to}` : from ? `-desde_${from}` : to ? `-hasta_${to}` : '';
+    const filename = `ventas-sin-detalle${suffix}.xlsx`;
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${filename}"`,
       'Content-Length': buffer.length,
     });
     res.end(buffer);

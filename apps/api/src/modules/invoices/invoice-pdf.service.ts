@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import * as PDFDocument from 'pdfkit';
+import * as XLSX from 'xlsx';
 import { caracasDayStart, caracasDayEnd } from '../../common/timezone';
 
 const IVA_LABELS: Record<string, string> = {
@@ -9,6 +10,31 @@ const IVA_LABELS: Record<string, string> = {
   GENERAL: 'General 16%',
   SPECIAL: 'Especial 31%',
 };
+
+const STATUS_LABELS: Record<string, string> = {
+  PENDING: 'Pendiente',
+  PAID: 'Pagada',
+  PARTIAL_RETURN: 'Dev. Parcial',
+  RETURNED: 'Devuelta',
+  CANCELLED: 'Cancelada',
+};
+
+const PAYMENT_TYPE_LABELS: Record<string, string> = {
+  CASH: 'Contado',
+  CREDIT: 'Crédito',
+};
+
+const round2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+export interface InvoiceReportFilters {
+  status?: string;
+  paymentType?: string;
+  sellerId?: string;
+  search?: string;
+  from?: string;
+  to?: string;
+  groupOnly?: string;
+}
 
 // Payment method labels now come from the PaymentMethod table via relation
 
@@ -21,35 +47,217 @@ export class InvoicePdfService {
     return kg.toLocaleString('es-VE', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
   }
 
-  // Reporte de ventas agrupado por vendedor: por factura (correlativo - cliente)
-  // y debajo los items (descripcion, cantidad, precio, descuento). Respeta los
-  // mismos filtros que el listado de facturas.
-  async generateSellerReport(filters: {
-    status?: string;
-    paymentType?: string;
-    sellerId?: string;
-    search?: string;
-    from?: string;
-    to?: string;
-  }): Promise<Buffer> {
+  private buildReportWhere(filters: InvoiceReportFilters): any {
     const where: any = { type: 'SALE' };
     // Si no se filtra por estado, incluir solo ventas concretadas (no PENDING/CANCELLED).
     if (filters.status) where.status = filters.status;
     else where.status = { in: ['PAID', 'PARTIAL_RETURN', 'RETURNED'] };
     if (filters.paymentType) where.paymentType = filters.paymentType;
     if (filters.sellerId) where.sellerId = filters.sellerId;
+    if (filters.groupOnly === 'true') where.customer = { isGroupCompany: true };
     if (filters.search) {
       where.OR = [
         { number: { contains: filters.search, mode: 'insensitive' } },
+        { fiscalNumber: { contains: filters.search, mode: 'insensitive' } },
         { customer: { name: { contains: filters.search, mode: 'insensitive' } } },
         { customer: { rif: { contains: filters.search, mode: 'insensitive' } } },
       ];
     }
     if (filters.from || filters.to) {
       where.createdAt = {};
-      if (filters.from) { where.createdAt.gte = caracasDayStart(filters.from); }
-      if (filters.to) { where.createdAt.lte = caracasDayEnd(filters.to); }
+      if (filters.from) where.createdAt.gte = caracasDayStart(filters.from);
+      if (filters.to) where.createdAt.lte = caracasDayEnd(filters.to);
     }
+    return where;
+  }
+
+  // Reporte en Excel de ventas SIN detalle de artículos (1 fila por factura).
+  // Respeta los mismos filtros activos del listado /sales/invoices.
+  async generateSalesSummaryXlsx(filters: InvoiceReportFilters): Promise<Buffer> {
+    const where = this.buildReportWhere(filters);
+    const invoices = await this.prisma.invoice.findMany({
+      where,
+      include: {
+        customer: { select: { name: true, rif: true } },
+        seller: { select: { name: true } },
+        cashRegister: { select: { name: true } },
+        serie: { select: { name: true } },
+        _count: { select: { items: true } },
+        creditDebitNotes: {
+          where: { type: 'NCV', status: 'POSTED' },
+          select: { totalUsd: true, totalBs: true },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const fmtDateVe = (d: Date) =>
+      new Intl.DateTimeFormat('es-VE', {
+        timeZone: 'America/Caracas',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+      }).format(d);
+
+    const fmtTimeVe = (d: Date) =>
+      new Intl.DateTimeFormat('es-VE', {
+        timeZone: 'America/Caracas',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(d);
+
+    let sumItems = 0;
+    let sumSubtotalUsd = 0;
+    let sumIvaUsd = 0;
+    let sumIgtfUsd = 0;
+    let sumTotalUsd = 0;
+    let sumReturnedUsd = 0;
+    let sumNetUsd = 0;
+    let sumTotalBs = 0;
+    let sumNetBs = 0;
+
+    const rows: Record<string, string | number>[] = invoices.map((inv) => {
+      const createdAt = new Date(inv.createdAt);
+      const returnedUsd = round2(
+        inv.creditDebitNotes.reduce((acc, n) => acc + (Number(n.totalUsd) || 0), 0),
+      );
+      const returnedBs = round2(
+        inv.creditDebitNotes.reduce((acc, n) => acc + (Number(n.totalBs) || 0), 0),
+      );
+      const subtotalUsd = round2(inv.subtotalUsd || 0);
+      const ivaUsd = round2(inv.ivaUsd || 0);
+      const igtfUsd = round2(inv.igtfUsd || 0);
+      const totalUsd = round2(inv.totalUsd || 0);
+      const netUsd = round2(totalUsd - returnedUsd);
+      const totalBs = round2(inv.totalBs || 0);
+      const netBs = round2(totalBs - returnedBs);
+      const itemsCount = inv._count?.items ?? 0;
+
+      sumItems += itemsCount;
+      sumSubtotalUsd += subtotalUsd;
+      sumIvaUsd += ivaUsd;
+      sumIgtfUsd += igtfUsd;
+      sumTotalUsd += totalUsd;
+      sumReturnedUsd += returnedUsd;
+      sumNetUsd += netUsd;
+      sumTotalBs += totalBs;
+      sumNetBs += netBs;
+
+      return {
+        'Fecha': fmtDateVe(createdAt),
+        'Hora': fmtTimeVe(createdAt),
+        'N° Factura': inv.number || '',
+        'N° Fiscal': inv.fiscalNumber || '',
+        'Serie': inv.serie?.name || '',
+        'Caja': inv.cashRegister?.name || '',
+        'Cliente': inv.customer?.name || 'Cliente de Contado',
+        'RIF / Cédula': inv.customer?.rif || '',
+        'Vendedor': inv.seller?.name || 'Sin vendedor',
+        'Tipo Pago': PAYMENT_TYPE_LABELS[inv.paymentType] || inv.paymentType,
+        'Estado': STATUS_LABELS[inv.status] || inv.status,
+        'Ítems': itemsCount,
+        'Subtotal USD': subtotalUsd,
+        'IVA USD': ivaUsd,
+        'IGTF USD': igtfUsd,
+        'Total USD': totalUsd,
+        'Devuelto USD': returnedUsd,
+        'Neto USD': netUsd,
+        'Tasa BCV': round2(inv.exchangeRate || 0),
+        'Total Bs': totalBs,
+        'Neto Bs': netBs,
+      };
+    });
+
+    // Fila resumen de totales al final
+    if (rows.length > 0) {
+      rows.push({
+        'Fecha': 'TOTALES',
+        'Hora': '',
+        'N° Factura': `${invoices.length} factura(s)`,
+        'N° Fiscal': '',
+        'Serie': '',
+        'Caja': '',
+        'Cliente': '',
+        'RIF / Cédula': '',
+        'Vendedor': '',
+        'Tipo Pago': '',
+        'Estado': '',
+        'Ítems': sumItems,
+        'Subtotal USD': round2(sumSubtotalUsd),
+        'IVA USD': round2(sumIvaUsd),
+        'IGTF USD': round2(sumIgtfUsd),
+        'Total USD': round2(sumTotalUsd),
+        'Devuelto USD': round2(sumReturnedUsd),
+        'Neto USD': round2(sumNetUsd),
+        'Tasa BCV': '',
+        'Total Bs': round2(sumTotalBs),
+        'Neto Bs': round2(sumNetBs),
+      });
+    } else {
+      rows.push({
+        'Fecha': 'Sin facturas para los filtros seleccionados',
+        'Hora': '',
+        'N° Factura': '',
+        'N° Fiscal': '',
+        'Serie': '',
+        'Caja': '',
+        'Cliente': '',
+        'RIF / Cédula': '',
+        'Vendedor': '',
+        'Tipo Pago': '',
+        'Estado': '',
+        'Ítems': 0,
+        'Subtotal USD': 0,
+        'IVA USD': 0,
+        'IGTF USD': 0,
+        'Total USD': 0,
+        'Devuelto USD': 0,
+        'Neto USD': 0,
+        'Tasa BCV': 0,
+        'Total Bs': 0,
+        'Neto Bs': 0,
+      });
+    }
+
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = [
+      { wch: 12 }, // Fecha
+      { wch: 7 },  // Hora
+      { wch: 18 }, // N° Factura
+      { wch: 14 }, // N° Fiscal
+      { wch: 18 }, // Serie
+      { wch: 16 }, // Caja
+      { wch: 34 }, // Cliente
+      { wch: 15 }, // RIF
+      { wch: 22 }, // Vendedor
+      { wch: 11 }, // Tipo Pago
+      { wch: 13 }, // Estado
+      { wch: 8 },  // Ítems
+      { wch: 14 }, // Subtotal USD
+      { wch: 12 }, // IVA USD
+      { wch: 12 }, // IGTF USD
+      { wch: 14 }, // Total USD
+      { wch: 14 }, // Devuelto USD
+      { wch: 14 }, // Neto USD
+      { wch: 12 }, // Tasa BCV
+      { wch: 16 }, // Total Bs
+      { wch: 16 }, // Neto Bs
+    ];
+    if (invoices.length > 0) {
+      ws['!autofilter'] = { ref: `A1:U${invoices.length + 1}` };
+    }
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Ventas sin detalle');
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  // Reporte de ventas agrupado por vendedor: por factura (correlativo - cliente)
+  // y debajo los items (descripcion, cantidad, precio, descuento). Respeta los
+  // mismos filtros que el listado de facturas.
+  async generateSellerReport(filters: InvoiceReportFilters): Promise<Buffer> {
+    const where = this.buildReportWhere(filters);
 
     const invoices = await this.prisma.invoice.findMany({
       where,

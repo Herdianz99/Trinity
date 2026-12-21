@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -9,12 +9,15 @@ import {
   Loader2,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
   Eye,
   Printer,
   Trash2,
   X,
   AlertTriangle,
   Users,
+  FileSpreadsheet,
+  BarChart3,
 } from 'lucide-react';
 
 interface Invoice {
@@ -91,8 +94,29 @@ export default function InvoicesPage() {
   const [detail, setDetail] = useState<any>(null);
   const [message, setMessage] = useState<{ type: string; text: string } | null>(null);
   const [userRole, setUserRole] = useState('');
+  const [reportsOpen, setReportsOpen] = useState(false);
+  const reportsMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { document.title = 'Facturas | Trinity ERP'; }, []);
+
+  // Cerrar el dropdown de Reportes al hacer clic fuera o presionar Escape
+  useEffect(() => {
+    if (!reportsOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (reportsMenuRef.current && !reportsMenuRef.current.contains(e.target as Node)) {
+        setReportsOpen(false);
+      }
+    }
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') setReportsOpen(false);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [reportsOpen]);
 
   // Rol del usuario: el vendedor (SELLER) no ve el "Reporte por vendedor".
   useEffect(() => {
@@ -197,7 +221,7 @@ export default function InvoicesPage() {
     }
   }
 
-  function handleSellerReport() {
+  function buildReportParams() {
     const params = new URLSearchParams();
     if (status) params.set('status', status);
     if (paymentType) params.set('paymentType', paymentType);
@@ -206,7 +230,17 @@ export default function InvoicesPage() {
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (groupOnly) params.set('groupOnly', 'true');
-    window.open(`/api/proxy/invoices/report/by-seller?${params}`, '_blank');
+    return params;
+  }
+
+  function handleSellerReport() {
+    setReportsOpen(false);
+    window.open(`/api/proxy/invoices/report/by-seller?${buildReportParams()}`, '_blank');
+  }
+
+  function handleSalesSummaryExcel() {
+    setReportsOpen(false);
+    window.location.href = `/api/proxy/invoices/report/summary-xlsx?${buildReportParams()}`;
   }
 
   return (
@@ -220,14 +254,55 @@ export default function InvoicesPage() {
           <p className="text-slate-400 text-sm">{total} facturas registradas</p>
         </div>
         {userRole !== 'SELLER' && (
-          <button
-            onClick={handleSellerReport}
-            className="ml-auto btn-secondary !py-2.5 text-sm flex items-center gap-2"
-            title="Generar PDF de ventas agrupado por vendedor (respeta los filtros activos)"
-          >
-            <Users size={16} />
-            <span className="hidden sm:inline">Reporte por vendedor</span>
-          </button>
+          <div ref={reportsMenuRef} className="ml-auto relative">
+            <button
+              type="button"
+              onClick={() => setReportsOpen((o) => !o)}
+              className="btn-secondary !py-2.5 text-sm flex items-center gap-2"
+              aria-expanded={reportsOpen}
+              aria-haspopup="menu"
+            >
+              <BarChart3 size={16} />
+              <span>Reportes</span>
+              <ChevronDown
+                size={15}
+                className={`text-slate-400 transition-transform ${reportsOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {reportsOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 mt-2 w-72 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1.5 z-30"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleSellerReport}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-slate-800 transition-colors flex items-start gap-2.5"
+                >
+                  <Users size={16} className="text-blue-400 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-sm font-medium text-slate-200">Reporte por vendedor</div>
+                    <div className="text-[11px] text-slate-400">PDF agrupado por vendedor con detalle</div>
+                  </div>
+                </button>
+                <div className="my-1 border-t border-slate-800" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleSalesSummaryExcel}
+                  className="w-full text-left px-3.5 py-2.5 hover:bg-slate-800 transition-colors flex items-start gap-2.5"
+                >
+                  <FileSpreadsheet size={16} className="text-green-400 mt-0.5 shrink-0" />
+                  <div>
+                    <div className="text-sm font-medium text-slate-200">Ventas sin detalle (Excel)</div>
+                    <div className="text-[11px] text-slate-400">1 fila por factura, sin artículos</div>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
