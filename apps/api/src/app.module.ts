@@ -91,6 +91,7 @@ import { ChatbotModule } from './modules/chatbot/chatbot.module';
 import { TotemModule } from './modules/totem/totem.module';
 import { FleetModule } from './modules/fleet/fleet.module';
 import { CombosModule } from './modules/combos/combos.module';
+import { PurchaseReceptionsModule } from './modules/purchase-receptions/purchase-receptions.module';
 
 @Module({
   imports: [
@@ -183,6 +184,7 @@ import { CombosModule } from './modules/combos/combos.module';
     TotemModule,
     FleetModule,
     CombosModule,
+    PurchaseReceptionsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientPortalGuard },

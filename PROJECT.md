@@ -99,6 +99,12 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 212 (2026-12-21) — Control de Recepción de Compras y Rendimiento SLA (Almacén ↔ Compras)
+- **Spec y plan:** `docs/superpowers/specs/2026-12-21-recepcion-compras-sla-design.md` y `docs/superpowers/plans/2026-12-21-recepcion-compras-sla.md`.
+- **BD (migración idempotente `20261221200000_purchase_receptions_sla` + `deploy/fix-schema.sql`):** opt-in `CompanyConfig.purchaseReceptionEnabled` (default `false`), `warehouseCertSlaHours` (default `72`) y `purchaseEntrySlaHours` (default `24`); nuevos modelos `PurchaseReception` (`RCP-0001`, 1-a-1 con `PurchaseOrder`) y `PurchaseReceptionPhoto` (`INVOICE`/`ISSUE` en Spaces).
+- **Motor puro y API (`modules/purchase-receptions/`, `PurchaseOrdersService`, `SpacesService.getBuffer()`):** relojes auditables independientes (`arrivedAt → certifiedAt` Almacén, `certifiedAt → enteredAt` Compras al procesar FC), reclamo paralelo (`OPEN → RESOLVED`), lectura IA directa desde fotos de recepción (`extract-ai`), permiso `'recepciones-compra'`, tablero `/performance` (por departamento, usuario y proveedor con cruce automático a `/pedidos`), exportación Excel (3 hojas) y PDF ejecutivo (`purchase-receptions.rules.check.ts` 7/7 OK).
+- **Web (`/purchases/receptions`, `/config`, `sidebar.tsx`, `/purchases/new`, `/purchases/[id]`, `PurchaseAiImportModal`):** registro de llegada en < 30s (móvil/PC), semáforos SLA, certificación 1-clic (`OK` / `Con novedad`), pestaña `Rendimiento`, prellenado + lector IA en `/purchases/new?receptionId=...` y tarjeta de recepción en `/purchases/[id]`.
+
 #### Sesión 211 (2026-12-21) — Reporte accionable "Pendientes por exhibir" (`/exhibition/pendientes`)
 - **Spec y plan:** `docs/superpowers/specs/2026-12-21-exhibicion-pendientes-design.md` y `docs/superpowers/plans/2026-12-21-exhibicion-pendientes.md`.
 - **Motor puro y pruebas (`apps/api/src/modules/exhibition/exhibition-pending.rules.ts` + `exhibition-pending.rules.check.ts` 8/8 OK):** resolución de zona de despacho (`PrintArea`) igual que las comandas, exclusión automática por defecto de zonas tipo `"Despacho Externo"` sin migraciones de BD, cálculo de días calendario Caracas desde la última compra (`PURCHASE`), urgencia (`+15d`/`+30d`), KPIs y ordenamientos (`priority`: 0 ventas + más antiguos primero, `oldest`, `least_sold`).

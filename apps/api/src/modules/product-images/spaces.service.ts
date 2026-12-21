@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 
 @Injectable()
 export class SpacesService {
@@ -64,5 +64,18 @@ export class SpacesService {
 
   cdnUrl(key: string): string {
     return `${this.cdnBase}/${key}`;
+  }
+
+  /** Descarga un objeto desde Spaces como Buffer (ej. para lectura IA en backend sin CORS). */
+  async getBuffer(key: string): Promise<Buffer> {
+    const res = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!res.Body) {
+      throw new Error(`Objeto vacío en Spaces: ${key}`);
+    }
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of res.Body as AsyncIterable<Uint8Array>) {
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
   }
 }

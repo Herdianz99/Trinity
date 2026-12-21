@@ -95,6 +95,8 @@ interface MenuItem {
   whatsappCampaignOnly?: boolean;
   // Solo visible si la empresa activó el módulo de combos (combosEnabled).
   combosOnly?: boolean;
+  // Solo visible si la empresa activó el control de recepción de compras y SLA.
+  purchaseReceptionOnly?: boolean;
   // Exige SU permiso propio aunque el usuario tenga el de la sección.
   strictPermission?: boolean;
   // Solo visible para ADMIN.
@@ -215,6 +217,7 @@ const menuSections: MenuSection[] = [
         permission: ['sales', 'inventory-consult', 'purchases', 'exhibicion', 'almacen'],
       },
       { label: 'Bitácora de precios', href: '/inventory/price-log', icon: <History size={18} />, permission: 'bitacora-precios', strictPermission: true },
+      { label: 'Recepción y SLA', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
     ],
   },
   {
@@ -223,6 +226,7 @@ const menuSections: MenuSection[] = [
     icon: <ShoppingCart size={20} />,
     permission: 'purchases',
     items: [
+      { label: 'Recepción y SLA', href: '/purchases/receptions', icon: <ClipboardCheck size={18} />, permission: 'recepciones-compra', purchaseReceptionOnly: true, strictPermission: true },
       { label: 'Facturas de compra', href: '/purchases', icon: <ShoppingCart size={18} /> },
       { label: 'Notas Cr/Db', href: '/credit-debit-notes?scope=purchase', icon: <FileX2 size={18} /> },
       { label: 'Retenciones IVA', href: '/purchases/retentions', icon: <Shield size={18} /> },
@@ -461,6 +465,8 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   const [clientPortalOn, setClientPortalOn] = useState(false);
   const [whatsappCampaignOn, setWhatsappCampaignOn] = useState(false);
   const [combosOn, setCombosOn] = useState(false);
+  const [purchaseReceptionOn, setPurchaseReceptionOn] = useState(false);
+  const [receptionsAlertCount, setReceptionsAlertCount] = useState(0);
   const [clientOrdersUnseen, setClientOrdersUnseen] = useState(0);
   // Pedidos de la tienda online "Por verificar" (lo cuenta OnlineOrdersAlert, que además avisa).
   const [onlineOrdersPending, setOnlineOrdersPending] = useState(0);
@@ -490,7 +496,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   useEffect(() => {
     fetch('/api/proxy/config')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); setCombosOn(!!d?.combosEnabled); })
+      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); setCombosOn(!!d?.combosEnabled); setPurchaseReceptionOn(!!d?.purchaseReceptionEnabled); })
       .catch(() => {});
   }, []);
 
@@ -521,6 +527,20 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
       })
       .catch(() => { setHasPerfil(false); setMiPerfilPending(0); });
   }, [canMiPerfil, pathname]);
+
+  // Conteo de alertas de recepciones de compra (por vencer / vencidas / atrasadas).
+  const canReceptions = purchaseReceptionOn && hasPermission(permissions, 'recepciones-compra');
+  useEffect(() => {
+    if (!canReceptions) { setReceptionsAlertCount(0); return; }
+    const load = () => fetch('/api/proxy/purchase-receptions/summary-badges')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setReceptionsAlertCount(d?.totalAlert ?? 0))
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener('trinity-receptions-changed', load);
+    return () => { clearInterval(t); window.removeEventListener('trinity-receptions-changed', load); };
+  }, [canReceptions, pathname]);
 
   // Load saved state from localStorage
   useEffect(() => {
@@ -589,7 +609,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
     const gate = (items: MenuItem[]) =>
       items.filter((it) =>
         (!it.integrationOnly || integrationOn) && (!it.scanDispatchOnly || scanDispatchOn) && (!it.almacenOpsOnly || almacenOpsOn) &&
-        (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) &&
+        (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) && (!it.purchaseReceptionOnly || purchaseReceptionOn) &&
         (!it.strictPermission || hasItemPerm(it.permission)) &&
         (!it.adminOnly || user?.role === 'ADMIN'));
     if (section.key === 'settings' || section.key === 'reports') return gate(section.items);
@@ -805,6 +825,11 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
                         {item.href === '/store/orders' && onlineOrdersPending > 0 && (
                           <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
                             {onlineOrdersPending > 9 ? '9+' : onlineOrdersPending}
+                          </span>
+                        )}
+                        {item.href === '/purchases/receptions' && receptionsAlertCount > 0 && (
+                          <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                            {receptionsAlertCount > 9 ? '9+' : receptionsAlertCount}
                           </span>
                         )}
                       </Link>

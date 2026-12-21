@@ -177,6 +177,44 @@ export default function NewPurchaseBillPage() {
 
   // ---- Importar factura con IA ----
   const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [aiReceptionPhotoSource, setAiReceptionPhotoSource] = useState<{
+    receptionId: string;
+    photoId: string;
+    label?: string;
+  } | null>(null);
+  const [linkedReception, setLinkedReception] = useState<{
+    id: string;
+    number: string;
+    status: string;
+    supplierId: string;
+    supplier: { id: string; name: string };
+    supplierInvoiceNumber: string | null;
+    arrivedAt: string;
+    certifiedAt: string | null;
+    certifiedBy: { id: string; name: string } | null;
+    issueTypes: string[];
+    issueNotes: string | null;
+    photos: { id: string; kind: string; mimeType: string; thumbUrl: string; fullUrl: string }[];
+  } | null>(null);
+  const [receptionLightboxUrl, setReceptionLightboxUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const rid = new URLSearchParams(window.location.search).get('receptionId');
+    if (!rid) return;
+    fetch(`/api/proxy/purchase-receptions/${encodeURIComponent(rid)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rec) => {
+        if (!rec || (rec.status !== 'CERTIFIED_OK' && rec.status !== 'CERTIFIED_ISSUE') || rec.purchaseOrderId) {
+          return;
+        }
+        setLinkedReception(rec);
+        setSupplierId((prev) => prev || rec.supplierId);
+        if (rec.supplierInvoiceNumber) {
+          setSupplierInvoiceNumber((prev) => prev || rec.supplierInvoiceNumber);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   function handleAiImport(result: AiImportResult) {
     const h = result.header;
@@ -645,6 +683,7 @@ export default function NewPurchaseBillPage() {
       surchargeDistribution,
       retentionVoucherNumber: retentionVoucherNumber || undefined,
       notes: notes || undefined,
+      receptionId: linkedReception?.id || undefined,
       items: items
         .filter((i) => i.productId)
         .map((i) => ({
@@ -676,6 +715,9 @@ export default function NewPurchaseBillPage() {
         throw new Error(errData.message || 'Error al guardar');
       }
       const created = await res.json();
+      if (linkedReception) {
+        window.dispatchEvent(new Event('trinity-receptions-changed'));
+      }
       setBlocker(null); // ya se guardó: no interceptar la navegación al detalle
       router.push(`/purchases/${created.id}`);
     } catch (e: any) {
@@ -750,12 +792,84 @@ export default function NewPurchaseBillPage() {
         </div>
         <button
           type="button"
-          onClick={() => setAiModalOpen(true)}
+          onClick={() => { setAiReceptionPhotoSource(null); setAiModalOpen(true); }}
           className="ml-auto flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-700"
         >
           <Sparkles size={16} /> Cargar con IA
         </button>
       </div>
+
+      {/* ═══ Franja de Recepción Física vinculada (Almacén) ═══ */}
+      {linkedReception && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+                <span>Recepción física vinculada: {linkedReception.number}</span>
+                <span className="text-xs font-normal text-slate-300">
+                  · Certificada por {linkedReception.certifiedBy?.name || 'Almacén'}
+                </span>
+              </div>
+              {linkedReception.issueTypes.length > 0 && (
+                <p className="mt-1 text-xs text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle size={14} />
+                  Novedad reportada ({linkedReception.issueTypes.join(', ')}): {linkedReception.issueNotes}
+                </p>
+              )}
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Al procesar esta factura se cerrará automáticamente el reloj de Compras.
+            </span>
+          </div>
+
+          {linkedReception.photos.filter((p) => p.kind === 'INVOICE').length > 0 && (
+            <div className="flex flex-wrap items-center gap-3">
+              {linkedReception.photos
+                .filter((p) => p.kind === 'INVOICE')
+                .map((photo, idx) => (
+                  <div
+                    key={photo.id}
+                    className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900/70 p-2"
+                  >
+                    {photo.mimeType === 'application/pdf' ? (
+                      <a
+                        href={photo.fullUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-2 py-1 text-xs text-rose-300 underline"
+                      >
+                        PDF #{idx + 1}
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setReceptionLightboxUrl(photo.fullUrl)}
+                        className="h-12 w-12 overflow-hidden rounded border border-slate-700 hover:border-emerald-400"
+                        title="Ampliar foto de factura"
+                      >
+                        <img src={photo.thumbUrl} alt={`Factura ${idx + 1}`} className="h-full w-full object-cover" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiReceptionPhotoSource({
+                          receptionId: linkedReception.id,
+                          photoId: photo.id,
+                          label: `${linkedReception.number} — Página ${idx + 1}`,
+                        });
+                        setAiModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600/80 hover:bg-indigo-500 px-2.5 py-1.5 text-xs font-semibold text-white"
+                    >
+                      <Sparkles size={13} /> Leer con IA
+                    </button>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* ═══ Message ═══ */}
       {message && (
@@ -1610,10 +1724,32 @@ export default function NewPurchaseBillPage() {
       />
       <PurchaseAiImportModal
         open={aiModalOpen}
-        onClose={() => setAiModalOpen(false)}
+        onClose={() => { setAiModalOpen(false); setAiReceptionPhotoSource(null); }}
         supplierId={supplierId || undefined}
+        receptionPhotoSource={aiReceptionPhotoSource}
         onApply={handleAiImport}
       />
+
+      {receptionLightboxUrl && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/90 flex items-center justify-center p-4"
+          onClick={() => setReceptionLightboxUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setReceptionLightboxUrl(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-slate-800 text-white"
+          >
+            <X size={20} />
+          </button>
+          <img
+            src={receptionLightboxUrl}
+            alt="Factura física"
+            className="max-w-full max-h-[90vh] object-contain rounded-lg"
+            onClick={(e) => e.stopPropagation()}
+          />
+        </div>
+      )}
 
     </div>
   );

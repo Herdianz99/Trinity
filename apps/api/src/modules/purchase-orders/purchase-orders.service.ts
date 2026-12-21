@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PurchaseRequestsService } from '../purchase-requests/purchase-requests.service';
+import { SpacesService } from '../product-images/spaces.service';
 import { CreatePurchaseOrderDto } from './dto/create-purchase-order.dto';
 import { ProcessPurchaseBillDto } from './dto/receive-purchase-order.dto';
 import { IvaType } from '@prisma/client';
@@ -37,6 +38,7 @@ export class PurchaseOrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly purchaseRequests: PurchaseRequestsService,
+    private readonly spaces: SpacesService,
   ) {}
 
   private async generatePurchaseNumber(tx: any): Promise<{ purchaseNumber: number; number: string }> {
@@ -307,7 +309,42 @@ export class PurchaseOrdersService {
         },
       },
     },
+    reception: {
+      select: {
+        id: true,
+        number: true,
+        status: true,
+        arrivedAt: true,
+        certifiedAt: true,
+        enteredAt: true,
+        issueTypes: true,
+        issueNotes: true,
+        claimStatus: true,
+        claimResolutionNote: true,
+        receivedBy: { select: { id: true, name: true } },
+        certifiedBy: { select: { id: true, name: true } },
+        photos: {
+          orderBy: { createdAt: 'asc' as const },
+          select: { id: true, kind: true, thumbKey: true, fullKey: true, mimeType: true },
+        },
+      },
+    },
   };
+
+  private decorateReception<T extends { reception?: any }>(order: T): T {
+    if (!order?.reception) return order;
+    return {
+      ...order,
+      reception: {
+        ...order.reception,
+        photos: (order.reception.photos || []).map((p: any) => ({
+          ...p,
+          thumbUrl: this.spaces.cdnUrl(p.thumbKey),
+          fullUrl: this.spaces.cdnUrl(p.fullKey),
+        })),
+      },
+    };
+  }
 
   /**
    * Lanza si ya existe otra factura de compra (no cancelada) con el mismo
@@ -430,7 +467,7 @@ export class PurchaseOrdersService {
         islrRetentionBs = round2(islrRetentionUsd * rate);
       }
 
-      return tx.purchaseOrder.create({
+      const created = await tx.purchaseOrder.create({
         data: {
           number,
           purchaseNumber,
@@ -476,6 +513,35 @@ export class PurchaseOrdersService {
         },
         include: this.includeDetail,
       });
+
+      if (dto.receptionId) {
+        const rec = await tx.purchaseReception.findUnique({
+          where: { id: dto.receptionId },
+          select: { id: true, number: true, status: true, supplierId: true, purchaseOrderId: true },
+        });
+        if (!rec) {
+          throw new BadRequestException('Recepción de compra vinculada no encontrada');
+        }
+        if (rec.status !== 'CERTIFIED_OK' && rec.status !== 'CERTIFIED_ISSUE') {
+          throw new BadRequestException(
+            `La recepción ${rec.number} debe estar certificada por almacén antes de ingresar la factura`,
+          );
+        }
+        if (rec.purchaseOrderId) {
+          throw new BadRequestException(`La recepción ${rec.number} ya tiene una factura vinculada`);
+        }
+        if (rec.supplierId !== dto.supplierId) {
+          throw new BadRequestException(
+            `El proveedor de la factura debe coincidir con el de la recepción ${rec.number}`,
+          );
+        }
+        await tx.purchaseReception.update({
+          where: { id: rec.id },
+          data: { purchaseOrderId: created.id },
+        });
+      }
+
+      return created;
     });
   }
 
@@ -550,7 +616,7 @@ export class PurchaseOrdersService {
       include: this.includeDetail,
     });
     if (!order) throw new NotFoundException('Factura de compra no encontrada');
-    return order;
+    return this.decorateReception(order);
   }
 
   async update(id: string, dto: Partial<CreatePurchaseOrderDto>) {
@@ -694,10 +760,18 @@ export class PurchaseOrdersService {
       throw new BadRequestException('Solo se pueden cancelar facturas en estado PENDIENTE');
     }
 
-    return this.prisma.purchaseOrder.update({
-      where: { id },
-      data: { status: 'CANCELLED' },
-      include: this.includeDetail,
+    return this.prisma.$transaction(async (tx) => {
+      await tx.purchaseReception.updateMany({
+        where: { purchaseOrderId: id, status: { in: ['CERTIFIED_OK', 'CERTIFIED_ISSUE'] } },
+        data: { purchaseOrderId: null },
+      });
+
+      const updated = await tx.purchaseOrder.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+        include: this.includeDetail,
+      });
+      return this.decorateReception(updated);
     });
   }
 
@@ -713,6 +787,10 @@ export class PurchaseOrdersService {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.purchaseReception.updateMany({
+        where: { purchaseOrderId: id, status: { in: ['CERTIFIED_OK', 'CERTIFIED_ISSUE'] } },
+        data: { purchaseOrderId: null },
+      });
       await tx.purchaseOrderItem.deleteMany({ where: { purchaseOrderId: id } });
       await tx.purchaseOrder.delete({ where: { id } });
     });
@@ -975,6 +1053,19 @@ export class PurchaseOrdersService {
         });
       }
 
+      // Cerrar atómicamente la recepción física vinculada (detiene reloj de Compras)
+      await tx.purchaseReception.updateMany({
+        where: {
+          purchaseOrderId: id,
+          status: { in: ['CERTIFIED_OK', 'CERTIFIED_ISSUE'] },
+        },
+        data: {
+          status: 'ENTERED',
+          enteredAt: processedAt,
+          enteredById: userId,
+        },
+      });
+
       // Update order status
       const updatedOrder = await tx.purchaseOrder.update({
         where: { id },
@@ -987,7 +1078,7 @@ export class PurchaseOrdersService {
         include: this.includeDetail,
       });
 
-      return updatedOrder;
+      return this.decorateReception(updatedOrder);
     }, { maxWait: 15000, timeout: 120000 });
 
     // Hook: marcar recibido el pedido pendiente (FIFO) que coincida con cada articulo

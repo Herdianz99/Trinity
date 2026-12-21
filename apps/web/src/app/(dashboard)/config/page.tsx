@@ -118,6 +118,9 @@ interface CompanyConfig {
   useAlmacenOps: boolean;
   bancosEnabled: boolean;
   combosEnabled: boolean;
+  purchaseReceptionEnabled: boolean;
+  warehouseCertSlaHours: number;
+  purchaseEntrySlaHours: number;
   defaultCustomerId: string;
   retentionProvidencia: string;
   retentionNextNumber: number;
@@ -168,6 +171,9 @@ export default function ConfigPage() {
     useAlmacenOps: false,
     bancosEnabled: false,
     combosEnabled: false,
+    purchaseReceptionEnabled: false,
+    warehouseCertSlaHours: 72,
+    purchaseEntrySlaHours: 24,
     defaultCustomerId: '',
     retentionProvidencia: 'SNAT/2025/000054',
     retentionNextNumber: 1,
@@ -343,6 +349,9 @@ export default function ConfigPage() {
           useAlmacenOps: data.useAlmacenOps ?? false,
           bancosEnabled: data.bancosEnabled ?? false,
           combosEnabled: data.combosEnabled ?? false,
+          purchaseReceptionEnabled: data.purchaseReceptionEnabled ?? false,
+          warehouseCertSlaHours: data.warehouseCertSlaHours ?? 72,
+          purchaseEntrySlaHours: data.purchaseEntrySlaHours ?? 24,
           defaultCustomerId: data.defaultCustomerId || '',
           retentionProvidencia: data.retentionProvidencia || 'SNAT/2025/000054',
           retentionNextNumber: data.retentionNextNumber ?? 1,
@@ -444,6 +453,9 @@ export default function ConfigPage() {
           useAlmacenOps: config.useAlmacenOps,
           bancosEnabled: config.bancosEnabled,
           combosEnabled: config.combosEnabled,
+          purchaseReceptionEnabled: config.purchaseReceptionEnabled,
+          warehouseCertSlaHours: Number(config.warehouseCertSlaHours) || 72,
+          purchaseEntrySlaHours: Number(config.purchaseEntrySlaHours) || 24,
           defaultCustomerId: config.defaultCustomerId || null,
           retentionProvidencia: config.retentionProvidencia,
           retentionNextNumber: Number(config.retentionNextNumber),
@@ -1284,6 +1296,46 @@ export default function ConfigPage() {
                   <p className="text-xs text-slate-500">Permite configurar reglas de venta cruzada en Ventas → Combos y aplicarlas automáticamente en el POS</p>
                 </div>
               </label>
+              <div className="space-y-3">
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.purchaseReceptionEnabled}
+                    onChange={(e) => handleChange('purchaseReceptionEnabled', e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
+                  />
+                  <div>
+                    <span className="text-sm text-white">Control de recepción de compras y SLA (Almacén ↔ Compras)</span>
+                    <p className="text-xs text-slate-500">Habilita la bandeja Recepción y SLA para registrar llegadas con foto, medir el plazo de certificación de Almacén y el ingreso a sistema por Compras</p>
+                  </div>
+                </label>
+                {config.purchaseReceptionEnabled && (
+                  <div className="ml-7 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-lg bg-slate-900/60 border border-slate-700/60">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Meta Almacén — Certificación (horas corridas)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={720}
+                        value={config.warehouseCertSlaHours}
+                        onChange={(e) => handleChange('warehouseCertSlaHours', Number(e.target.value))}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Meta Compras — Ingreso al sistema (horas corridas)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={720}
+                        value={config.purchaseEntrySlaHours}
+                        onChange={(e) => handleChange('purchaseEntrySlaHours', Number(e.target.value))}
+                        className="w-full px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"

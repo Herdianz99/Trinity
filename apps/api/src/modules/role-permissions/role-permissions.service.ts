@@ -7,7 +7,7 @@ import { ROLE_PERMISSIONS } from '../auth/role-permissions';
 export const VALID_MODULES = [
   'dashboard', 'sales', 'commands', 'quotations', 'catalog', 'inventory',
   'inventory-consult',
-  'purchases', 'pedidos', 'cash', 'receivables', 'payables', 'fiscal',
+  'purchases', 'recepciones-compra', 'pedidos', 'cash', 'receivables', 'payables', 'fiscal',
   'users', 'settings', 'expenses', 'payment-schedules', 'store', 'payroll', 'incidents', 'divisas', 'bancos', 'almacen', 'exhibicion', 'mi-perfil', 'pedidos-clientes', 'portal', 'chatbot', 'chatbot-config', 'bitacora-precios', 'campana-whatsapp', 'camiones', 'combos',
   'RETURN_INVOICE', 'CREDIT_NOTE_SALE', 'DEBIT_NOTE_SALE',
   'RETURN_PURCHASE', 'CREDIT_NOTE_PURCHASE', 'DEBIT_NOTE_PURCHASE',

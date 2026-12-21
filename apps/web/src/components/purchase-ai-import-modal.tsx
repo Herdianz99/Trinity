@@ -132,6 +132,7 @@ interface Props {
   open: boolean;
   onClose: () => void;
   supplierId?: string;
+  receptionPhotoSource?: { receptionId: string; photoId: string; label?: string } | null;
   onApply: (result: AiImportResult) => void;
 }
 
@@ -174,7 +175,7 @@ function downscaleImage(dataUri: string, maxSide: number, quality: number): Prom
   });
 }
 
-export default function PurchaseAiImportModal({ open, onClose, supplierId, onApply }: Props) {
+export default function PurchaseAiImportModal({ open, onClose, supplierId, receptionPhotoSource, onApply }: Props) {
   const [fileName, setFileName] = useState('');
   const [fileDataUri, setFileDataUri] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -266,7 +267,8 @@ export default function PurchaseAiImportModal({ open, onClose, supplierId, onApp
   }
 
   async function runExtraction() {
-    if (!fileDataUri) {
+    const useReceptionSource = !fileDataUri && !!receptionPhotoSource;
+    if (!fileDataUri && !useReceptionSource) {
       setError('Sube primero la factura (PDF o imagen).');
       return;
     }
@@ -274,16 +276,28 @@ export default function PurchaseAiImportModal({ open, onClose, supplierId, onApp
     setError('');
     setDraft(null);
     try {
-      const res = await fetch('/api/proxy/purchases/ai/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          file: fileDataUri,
-          instructions: instructions.trim() || undefined,
-          supplierId,
-          preciseModel: precise,
-        }),
-      });
+      const res = useReceptionSource
+        ? await fetch(
+            `/api/proxy/purchase-receptions/${receptionPhotoSource!.receptionId}/photos/${receptionPhotoSource!.photoId}/extract-ai`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                instructions: instructions.trim() || undefined,
+                preciseModel: precise,
+              }),
+            },
+          )
+        : await fetch('/api/proxy/purchases/ai/extract', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              file: fileDataUri,
+              instructions: instructions.trim() || undefined,
+              supplierId,
+              preciseModel: precise,
+            }),
+          });
       const data = await res.json();
       if (!res.ok) throw new Error(data?.message || `Error ${res.status}`);
       const d = data as Draft;
@@ -586,16 +600,33 @@ export default function PurchaseAiImportModal({ open, onClose, supplierId, onApp
           {/* Paso 1: subir + instrucciones */}
           {!draft && (
             <div className="space-y-4">
-              <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-600 bg-slate-900 text-slate-100 py-8 text-slate-400 hover:border-indigo-400 hover:text-indigo-400">
-                <Upload className="h-7 w-7" />
-                <span className="text-sm font-medium">{fileName || 'Sube el PDF o la foto de la factura'}</span>
-                <input
-                  type="file"
-                  accept="image/*,application/pdf"
-                  className="hidden"
-                  onChange={(e) => handleFile(e.target.files?.[0])}
-                />
-              </label>
+              {receptionPhotoSource && !fileDataUri ? (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-4 py-3 text-sm text-indigo-200">
+                  <span>
+                    Archivo precargado desde Almacén: <strong>{receptionPhotoSource.label || 'Foto de recepción'}</strong>
+                  </span>
+                  <label className="cursor-pointer text-xs text-indigo-300 underline hover:text-white">
+                    Cambiar archivo
+                    <input
+                      type="file"
+                      accept="image/*,application/pdf"
+                      className="hidden"
+                      onChange={(e) => handleFile(e.target.files?.[0])}
+                    />
+                  </label>
+                </div>
+              ) : (
+                <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-600 bg-slate-900 text-slate-100 py-8 text-slate-400 hover:border-indigo-400 hover:text-indigo-400">
+                  <Upload className="h-7 w-7" />
+                  <span className="text-sm font-medium">{fileName || 'Sube el PDF o la foto de la factura'}</span>
+                  <input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    className="hidden"
+                    onChange={(e) => handleFile(e.target.files?.[0])}
+                  />
+                </label>
+              )}
               <div>
                 <label className="mb-1 block text-sm font-medium text-slate-300">
                   Instrucciones para la IA <span className="font-normal text-slate-500">(opcional)</span>
@@ -622,7 +653,7 @@ export default function PurchaseAiImportModal({ open, onClose, supplierId, onApp
               )}
               <button
                 onClick={runExtraction}
-                disabled={loading || !fileDataUri}
+                disabled={loading || (!fileDataUri && !receptionPhotoSource)}
                 className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}

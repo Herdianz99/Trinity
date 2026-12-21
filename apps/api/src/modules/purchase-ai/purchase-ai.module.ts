@@ -8,5 +8,6 @@ import { LlmExtractionService } from './llm-extraction.service';
   imports: [ProductImagesModule], // reusa SpacesService para guardar la factura
   controllers: [PurchaseAiController],
   providers: [PurchaseAiService, LlmExtractionService],
+  exports: [PurchaseAiService],
 })
 export class PurchaseAiModule {}

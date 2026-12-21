@@ -180,6 +180,26 @@ export class UpdateCompanyConfigDto {
   @IsBoolean()
   combosEnabled?: boolean;
 
+  // Opt-in por empresa: control de recepcion de compras y rendimiento SLA (Almacen <-> Compras).
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  purchaseReceptionEnabled?: boolean;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  warehouseCertSlaHours?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(720)
+  purchaseEntrySlaHours?: number;
+
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

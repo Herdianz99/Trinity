@@ -37,6 +37,7 @@ const ROUTE_PERMISSION_MAP: [string, string[]][] = [
   ['/inventory/damage-reports', ['inventory', 'almacen']],
   ['/inventory/goods-receipts', ['inventory', 'almacen']],
   ['/inventory', ['inventory']],
+  ['/purchases/receptions', ['recepciones-compra']],
   ['/purchases', ['purchases']],
   ['/pedidos', ['pedidos']],
   ['/cash', ['cash']],

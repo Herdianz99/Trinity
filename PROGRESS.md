@@ -44,6 +44,23 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 📦 Control de Recepción de Compras y Rendimiento SLA (Almacén ↔ Compras) (2026-12-21, Sesión 212) — ⏳ PENDIENTE DE DEPLOY
+- **Spec y plan:** `docs/superpowers/specs/2026-12-21-recepcion-compras-sla-design.md` y `docs/superpowers/plans/2026-12-21-recepcion-compras-sla.md`.
+- **BD (migración idempotente `20261221200000_purchase_receptions_sla`, espejada en `deploy/fix-schema.sql`):**
+  - Opt-in por empresa en `CompanyConfig`: `purchaseReceptionEnabled` (default `false`), `warehouseCertSlaHours` (default `72`), `purchaseEntrySlaHours` (default `24`).
+  - Nuevos enums (`PurchaseReceptionStatus`, `PurchaseClaimStatus`, `PurchaseReceptionPhotoKind`) y tablas `PurchaseReception` (`RCP-0001`, relación 1-a-1 `purchaseOrderId @unique` con `PurchaseOrder`) y `PurchaseReceptionPhoto` (`INVOICE` / `ISSUE` en Spaces).
+  - Habilita permiso `'recepciones-compra'` por defecto en `RolePermission` para `SUPERVISOR`, `WAREHOUSE`, `BUYER` y `AUDITOR`.
+- **Motor puro y pruebas (`apps/api/src/modules/purchase-receptions/purchase-receptions.rules.ts` + `purchase-receptions.rules.check.ts` 7/7 OK):**
+  - Dos cronómetros independientes en horas corridas (`arrivedAt → certifiedAt` para Almacén y `certifiedAt → enteredAt` para Compras), semáforo en vivo (`OK` / `WARNING` / `CRITICAL` / `OVERDUE`), recepciones abiertas vencidas contabilizadas en tiempo real, exclusión de anuladas, y agregación de KPIs por departamento, usuario y proveedor (con cruce automático a `/pedidos`).
+- **API (`modules/purchase-receptions/`, `SpacesService.getBuffer()`, `PurchaseAiModule`, `PurchaseOrdersService`):**
+  - Nuevo permiso `'recepciones-compra'` (`VALID_MODULES`, `ROLE_PERMISSIONS`, `module-groups.ts`, `middleware.ts` antes de `/purchases`).
+  - Endpoints `/purchase-receptions`: listado por pestañas + alertas, `summary-badges`, registro rápido de llegada con foto/PDF, edición de opcionales y páginas extra en `IN_REVIEW`, certificación `CERTIFIED_OK` o `CERTIFIED_ISSUE` (abre reclamo paralelo `OPEN → RESOLVED`), vínculo a FC existente, lectura directa con IA (`POST :id/photos/:photoId/extract-ai` sin CORS), anulación exclusiva `ADMIN`/`SUPERVISOR` con motivo obligatorio, tablero `GET /performance` y exportaciones **Excel** (3 hojas) y **PDF ejecutivo**.
+  - Enganche transaccional en `PurchaseOrdersService`: `create()` acepta y valida `receptionId`, `process()` cierra atómicamente la recepción a `ENTERED` (`enteredAt = processedAt`, deteniendo el reloj de Compras), `cancel()`/`remove()` de borradores liberan `purchaseOrderId`, y `findOne()` expone la recepción y URLs CDN de sus fotos.
+- **Web (`/purchases/receptions`, `/config`, `sidebar.tsx`, `purchase-ai-import-modal.tsx`, `/purchases/new`, `/purchases/[id]`):**
+  - Bloque opt-in y metas SLA en `/config`; entrada **`Recepción y SLA`** con badge de alertas bajo `COMPRAS` e `INVENTARIO`.
+  - Bandeja `/purchases/receptions` con modal rápido de llegada (< 30s móvil/PC con cámara y compresión), certificación en 1 clic (`Certificar OK` / `Con novedad`), bitácora auditable con lightbox y pestaña **`Rendimiento`** (KPIs, tablas por usuario Almacén/Compras, tabla por proveedor con tiempo desde `/pedidos`, Excel y PDF).
+  - En `/purchases/new?receptionId=...`: prellena proveedor y N° factura, muestra franja con fotos de Almacén y botón **`Leer con IA`** integrado en `PurchaseAiImportModal`; en `/purchases/[id]` muestra la tarjeta de trazabilidad física y fotos de llegada.
+
 ## 🏪 Reporte "Pendientes por exhibir" (`/exhibition/pendientes`) + Intervenciones en producción (2026-12-21, Sesión 211) — ⏳ PENDIENTE DE DEPLOY
 - **Spec y plan:** `docs/superpowers/specs/2026-12-21-exhibicion-pendientes-design.md` y `docs/superpowers/plans/2026-12-21-exhibicion-pendientes.md`.
 - **Reporte accionable `/exhibition/pendientes` (sin migraciones de BD):**

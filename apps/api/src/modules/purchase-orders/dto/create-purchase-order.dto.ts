@@ -106,6 +106,10 @@ export class CreatePurchaseOrderDto {
   @IsString()
   notes?: string;
 
+  @IsOptional()
+  @IsString()
+  receptionId?: string;
+
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreatePurchaseOrderItemDto)

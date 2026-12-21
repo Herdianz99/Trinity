@@ -128,6 +128,21 @@ interface PurchaseBill {
     retentionPct: number;
     retentionVoucher: RetentionVoucherInfo;
   }[];
+  reception?: {
+    id: string;
+    number: string;
+    status: string;
+    arrivedAt: string;
+    certifiedAt: string | null;
+    enteredAt: string | null;
+    issueTypes: string[];
+    issueNotes: string | null;
+    claimStatus: string;
+    claimResolutionNote: string | null;
+    receivedBy: { id: string; name: string } | null;
+    certifiedBy: { id: string; name: string } | null;
+    photos: { id: string; kind: string; mimeType: string; thumbUrl: string; fullUrl: string }[];
+  } | null;
   createdAt: string;
 }
 
@@ -979,6 +994,78 @@ export default function PurchaseBillDetailPage() {
               <div className="mt-5 pt-4 border-t border-slate-700/50">
                 <p className="text-xs text-slate-500 uppercase mb-1">Observaciones</p>
                 <p className="text-slate-300 text-sm">{bill.notes}</p>
+              </div>
+            )}
+
+            {bill.reception && (
+              <div className="mt-5 pt-4 border-t border-slate-700/50">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      Recepción física {bill.reception.number}
+                    </span>
+                    {bill.reception.claimStatus === 'OPEN' && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                        Reclamo abierto ({bill.reception.issueTypes.join(', ')})
+                      </span>
+                    )}
+                    {bill.reception.claimStatus === 'RESOLVED' && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                        Reclamo resuelto
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/purchases/receptions')}
+                    className="text-xs text-emerald-400 hover:text-emerald-300 underline"
+                  >
+                    Ver en Recepción y SLA
+                  </button>
+                </div>
+                <div className="text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+                  <span>
+                    Llegó: <strong className="text-slate-200">{new Date(bill.reception.arrivedAt).toLocaleString('es-VE')}</strong> ({bill.reception.receivedBy?.name || 'Almacén'})
+                  </span>
+                  {bill.reception.certifiedAt && (
+                    <span>
+                      Certificó: <strong className="text-slate-200">{new Date(bill.reception.certifiedAt).toLocaleString('es-VE')}</strong> ({bill.reception.certifiedBy?.name || 'Almacén'})
+                    </span>
+                  )}
+                </div>
+                {bill.reception.issueNotes && (
+                  <p className="mt-1.5 text-xs text-amber-300">
+                    Novedad: {bill.reception.issueNotes}
+                  </p>
+                )}
+                {bill.reception.photos.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {bill.reception.photos.map((p) =>
+                      p.mimeType === 'application/pdf' ? (
+                        <a
+                          key={p.id}
+                          href={p.fullUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs text-rose-300 hover:border-emerald-400"
+                        >
+                          <FileText size={14} /> PDF recepción
+                        </a>
+                      ) : (
+                        <a
+                          key={p.id}
+                          href={p.fullUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="h-14 w-14 rounded-lg overflow-hidden border border-slate-700 hover:border-emerald-400"
+                          title={p.kind === 'ISSUE' ? 'Foto evidencia novedad' : 'Foto factura física'}
+                        >
+                          <img src={p.thumbUrl} alt="Foto recepción" className="h-full w-full object-cover" />
+                        </a>
+                      ),
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -348,6 +348,10 @@ model CompanyConfig {
   bancosEnabled                  Boolean  @default(false)
   // Opt-in por empresa: habilita el modulo de Combos y promociones emparejadas en el POS.
   combosEnabled                  Boolean  @default(false)
+  // Opt-in por empresa: control de recepcion de compras y rendimiento SLA (Almacen <-> Compras).
+  purchaseReceptionEnabled       Boolean  @default(false)
+  warehouseCertSlaHours          Int      @default(72)
+  purchaseEntrySlaHours          Int      @default(24)
   // Datos de Pago Movil que la tienda online muestra en el checkout (van en store/meta.json).
   // Se editan en Tienda > Personalizacion. Vacio = la tienda usa sus datos por defecto.
   storePagoMovilBank             String?
@@ -438,7 +442,13 @@ model User {
   audits5s                Audit5S[]              @relation("Audit5SCreator")
   damageReportsCreated    DamageReport[]         @relation("DamageReportCreator")
   damageReportsProcessed  DamageReport[]         @relation("DamageReportProcessor")
-  goodsReceiptsCreated    GoodsReceipt[]         @relation("GoodsReceiptCreator")
+  goodsReceiptsCreated            GoodsReceipt[]           @relation("GoodsReceiptCreator")
+  purchaseReceptionsReceived      PurchaseReception[]      @relation("PurchaseReceptionReceiver")
+  purchaseReceptionsCertified     PurchaseReception[]      @relation("PurchaseReceptionCertifier")
+  purchaseReceptionsEntered       PurchaseReception[]      @relation("PurchaseReceptionEnterer")
+  purchaseReceptionsClaimResolved PurchaseReception[]      @relation("PurchaseReceptionClaimResolver")
+  purchaseReceptionsCancelled     PurchaseReception[]      @relation("PurchaseReceptionCanceller")
+  purchaseReceptionPhotos         PurchaseReceptionPhoto[] @relation("PurchaseReceptionPhotoUploader")
   exhibitionEntries       ExhibitionEntry[]
   disciplinaryActions     DisciplinaryAction[]   @relation("DisciplinaryActionCreator")
   customersCreated        Customer[]             @relation("CustomerCreator")
@@ -627,6 +637,7 @@ model Supplier {
   inventoryAdjustments  InventoryAdjustment[]
   expenses              Expense[]
   goodsReceipts         GoodsReceipt[]
+  purchaseReceptions    PurchaseReception[]
   supplierOrderItems    SupplierOrderItem[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
@@ -1195,6 +1206,7 @@ model PurchaseOrder {
   islrRetentionVoucherLines IslrRetentionVoucherLine[]
   purchaseBookEntries       PurchaseBookEntry[]
   attachments               PurchaseAttachment[]
+  reception                 PurchaseReception?
   createdById               String
   createdAt                 DateTime                   @default(now())
   updatedAt                 DateTime                   @updatedAt
@@ -1262,6 +1274,87 @@ model PurchaseAttachment {
   createdAt       DateTime      @default(now())
 
   @@index([purchaseOrderId])
+}
+
+// ============================================
+// RECEPCION DE COMPRAS Y RENDIMIENTO SLA (Almacen <-> Compras)
+// ============================================
+
+enum PurchaseReceptionStatus {
+  IN_REVIEW
+  CERTIFIED_OK
+  CERTIFIED_ISSUE
+  ENTERED
+  CANCELLED
+}
+
+enum PurchaseClaimStatus {
+  NONE
+  OPEN
+  RESOLVED
+}
+
+enum PurchaseReceptionPhotoKind {
+  INVOICE
+  ISSUE
+}
+
+model PurchaseReception {
+  id                    String                   @id @default(cuid())
+  number                String                   @unique // RCP-0001
+  status                PurchaseReceptionStatus  @default(IN_REVIEW)
+  supplierId            String
+  supplier              Supplier                 @relation(fields: [supplierId], references: [id])
+  supplierInvoiceNumber String?
+  packagesCount         Int?
+  arrivalNotes          String?
+  arrivedAt             DateTime                 @default(now())
+  receivedById          String
+  receivedBy            User                     @relation("PurchaseReceptionReceiver", fields: [receivedById], references: [id])
+  certifiedAt           DateTime?
+  certifiedById         String?
+  certifiedBy           User?                    @relation("PurchaseReceptionCertifier", fields: [certifiedById], references: [id])
+  issueTypes            String[]                 @default([])
+  issueNotes            String?
+  claimStatus           PurchaseClaimStatus      @default(NONE)
+  claimResolvedAt       DateTime?
+  claimResolvedById     String?
+  claimResolvedBy       User?                    @relation("PurchaseReceptionClaimResolver", fields: [claimResolvedById], references: [id])
+  claimResolutionNote   String?
+  purchaseOrderId       String?                  @unique
+  purchaseOrder         PurchaseOrder?           @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  enteredAt             DateTime?
+  enteredById           String?
+  enteredBy             User?                    @relation("PurchaseReceptionEnterer", fields: [enteredById], references: [id])
+  cancelledAt           DateTime?
+  cancelledById         String?
+  cancelledBy           User?                    @relation("PurchaseReceptionCanceller", fields: [cancelledById], references: [id])
+  cancelReason          String?
+  photos                PurchaseReceptionPhoto[]
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  @@index([status, arrivedAt])
+  @@index([supplierId, arrivedAt])
+  @@index([claimStatus])
+  @@index([certifiedAt])
+  @@index([enteredAt])
+}
+
+model PurchaseReceptionPhoto {
+  id           String                     @id @default(cuid())
+  receptionId  String
+  reception    PurchaseReception          @relation(fields: [receptionId], references: [id], onDelete: Cascade)
+  kind         PurchaseReceptionPhotoKind @default(INVOICE)
+  thumbKey     String
+  fullKey      String
+  mimeType     String                     @default("image/webp")
+  bytes        Int                        @default(0)
+  uploadedById String
+  uploadedBy   User                       @relation("PurchaseReceptionPhotoUploader", fields: [uploadedById], references: [id])
+  createdAt    DateTime                   @default(now())
+
+  @@index([receptionId, kind])
 }
 
 // ============================================
