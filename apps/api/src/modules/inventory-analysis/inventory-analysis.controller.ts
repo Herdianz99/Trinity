@@ -3,6 +3,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { ApiTags, ApiBearerAuth, ApiQuery } from '@nestjs/swagger';
 import { Response } from 'express';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { InventoryAnalysisService } from './inventory-analysis.service';
 import { InventoryAlertsPdfService } from './inventory-alerts-pdf.service';
@@ -10,6 +11,7 @@ import { InventoryAnalysisExportExcelService } from './inventory-analysis-export
 import { InventoryAnalysisExportPdfService } from './inventory-analysis-export-pdf.service';
 import { RecentArrivalsPdfService } from './recent-arrivals-pdf.service';
 import { CreateDamagePairDto, UpdateDamagePairDto } from './dto/damage-pair.dto';
+import { ResolveInTransitDto } from './dto/resolve-in-transit.dto';
 
 @ApiTags('Inventory Analysis')
 @ApiBearerAuth()
@@ -148,19 +150,50 @@ export class InventoryAnalysisController {
     return this.service.getInventoryAlerts(from, to);
   }
 
+  @Post('alerts/in-transit/:productId/resolve')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN', 'SUPERVISOR', 'BUYER')
+  resolveInTransitAlert(
+    @Param('productId') productId: string,
+    @Body() dto: ResolveInTransitDto,
+    @CurrentUser('id') userId: string,
+  ) {
+    return this.service.resolveInTransitAlert(productId, dto, userId);
+  }
+
   @Get('alerts/pdf')
   @ApiQuery({ name: 'from', required: true })
   @ApiQuery({ name: 'to', required: true })
-  @ApiQuery({ name: 'report', required: true, description: 'agotados | negativos | bajo-minimo | sin-rotacion | exceso | todos' })
+  @ApiQuery({ name: 'report', required: true, description: 'agotados | en-transito | negativos | bajo-minimo | sin-rotacion | exceso | todos' })
+  @ApiQuery({ name: 'supplier', required: false })
+  @ApiQuery({ name: 'overdueOnly', required: false })
   async getAlertsPdf(
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('report') report: string,
+    @Query('supplier') supplier: string | undefined,
+    @Query('overdueOnly') overdueOnly: string | undefined,
     @Res() res: Response,
   ) {
     const { items } = await this.service.getInventoryAlerts(from, to);
-    const filtered = this.filterByReport(items, report);
-    const buffer = await this.alertsPdf.generate(report, filtered as any, `${from} a ${to}`);
+    let filtered = this.filterByReport(items, report);
+    if (report === 'en-transito') {
+      if (supplier?.trim()) {
+        const wanted = supplier.trim().toLowerCase();
+        filtered = filtered.filter((i) => (i.inTransit?.supplierName || '').toLowerCase() === wanted);
+      }
+      if (overdueOnly === '1' || overdueOnly === 'true') {
+        filtered = filtered.filter((i) => !!i.inTransit?.isOverdue);
+      }
+      filtered = [...filtered].sort((a, b) => (b.inTransit?.daysInTransit || 0) - (a.inTransit?.daysInTransit || 0));
+    }
+    const subtitle =
+      report === 'en-transito'
+        ? [supplier?.trim() ? `Proveedor: ${supplier.trim()}` : null, overdueOnly === '1' || overdueOnly === 'true' ? 'Solo +30 dias' : null]
+            .filter(Boolean)
+            .join('  |  ')
+        : `${from} a ${to}`;
+    const buffer = await this.alertsPdf.generate(report, filtered as any, subtitle);
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `inline; filename="alertas-${report}.pdf"`,
@@ -226,7 +259,9 @@ export class InventoryAnalysisController {
   private filterByReport(items: any[], report: string): any[] {
     switch (report) {
       case 'agotados':
-        return items.filter((i) => i.alerts.agotado);
+        return items.filter((i) => i.alerts.agotado && !i.alerts.enTransito);
+      case 'en-transito':
+        return items.filter((i) => i.alerts.enTransito);
       case 'negativos':
         return items.filter((i) => i.alerts.negativo);
       case 'bajo-minimo':

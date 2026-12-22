@@ -11,6 +11,12 @@ import {
 } from './recent-arrivals.rules';
 import { aggregateDamagePairs, type DamagePairInput } from './damage-pairs.rules';
 import { CreateDamagePairDto, UpdateDamagePairDto } from './dto/damage-pair.dto';
+import {
+  matchPendingOrdersToProducts,
+  computeStockoutBreakdown,
+  orderMatchesProduct,
+} from './inventory-transit.rules';
+import { ResolveInTransitDto } from './dto/resolve-in-transit.dto';
 
 // Umbrales de clasificación de alertas de inventario (fijos en código).
 // Para cambiarlos: ajustar aquí y actualizar el texto en apps/web/src/lib/metrics-help.ts
@@ -864,6 +870,33 @@ export class InventoryAnalysisService {
       periodSalesMap.set(it.productId, (periodSalesMap.get(it.productId) || 0) + eff);
     }
 
+    // 4b. Pedidos a proveedor en tránsito (PENDING en /pedidos) para separar agotados pedidos vs sin pedir
+    const pendingOrders = await this.prisma.supplierOrderItem.findMany({
+      where: { status: 'PENDING' },
+      select: {
+        id: true,
+        productId: true,
+        supplierRef: true,
+        quantityOrdered: true,
+        orderedAt: true,
+        supplierId: true,
+        supplierName: true,
+        supplier: { select: { id: true, name: true } },
+        observation: true,
+      },
+    });
+    const transitMap = matchPendingOrdersToProducts(
+      products.map((p) => ({
+        id: p.id,
+        code: p.code,
+        supplierRef: p.supplierRef,
+        supplierId: p.supplierId,
+        supplierName: p.supplier?.name || null,
+      })),
+      pendingOrders,
+      now,
+    );
+
     const MS_DAY = 1000 * 60 * 60 * 24;
 
     const items = products.map((p) => {
@@ -894,6 +927,9 @@ export class InventoryAnalysisService {
 
       const agotado = currentStock <= 0;
       const negativo = currentStock < 0; // sobrevendido: existencia por debajo de 0 (subconjunto de agotado)
+      const inTransit = transitMap.get(p.id) || null;
+      const enTransito = agotado && !!inTransit;
+      const agotadoSinPedir = agotado && !inTransit;
 
       // Fecha de agotamiento: solo para agotados, = fecha del último movimiento de stock.
       const lastMovement = lastMovementMap.get(p.id) || null;
@@ -937,11 +973,99 @@ export class InventoryAnalysisService {
         soldSinceEntry,
         periodSales: Math.round(periodSales * 100) / 100,
         daysOfInventory,
-        alerts: { agotado, negativo, bajoMinimo, sinRotacion, exceso },
+        inTransit,
+        alerts: { agotado, agotadoSinPedir, enTransito, negativo, bajoMinimo, sinRotacion, exceso },
       };
     });
 
-    return { items, periodDays };
+    const stockout = computeStockoutBreakdown(items);
+
+    return { items, periodDays, stockout };
+  }
+
+  /**
+   * Resuelve atómicamente un artículo agotado en tránsito:
+   * - REMOVE_ORDER: elimina sus pedidos PENDING en /pedidos (vuelve a Agotados).
+   * - REMOVE_ORDER_AND_DEACTIVATE: elimina sus pedidos PENDING y desactiva el artículo con motivo auditado.
+   */
+  async resolveInTransitAlert(productId: string, dto: ResolveInTransitDto, userId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const product = await tx.product.findUnique({
+        where: { id: productId },
+        select: { id: true, code: true, name: true, supplierRef: true, isActive: true },
+      });
+      if (!product) {
+        throw new NotFoundException('Artículo no encontrado');
+      }
+
+      const orClauses: Array<Record<string, any>> = [
+        { productId: product.id },
+        { productId: null, supplierRef: { equals: product.code, mode: 'insensitive' } },
+      ];
+      if (product.supplierRef?.trim()) {
+        orClauses.push({
+          productId: null,
+          supplierRef: { equals: product.supplierRef.trim(), mode: 'insensitive' },
+        });
+      }
+
+      const candidates = await tx.supplierOrderItem.findMany({
+        where: { status: 'PENDING', OR: orClauses },
+        select: {
+          id: true,
+          productId: true,
+          supplierRef: true,
+          quantityOrdered: true,
+          orderedAt: true,
+          supplierId: true,
+          supplierName: true,
+          observation: true,
+        },
+      });
+
+      let matched = candidates.filter((o) =>
+        orderMatchesProduct(o, {
+          id: product.id,
+          code: product.code,
+          supplierRef: product.supplierRef,
+        }),
+      );
+
+      if (dto.orderIds && dto.orderIds.length > 0) {
+        const wanted = new Set(dto.orderIds);
+        matched = matched.filter((o) => wanted.has(o.id));
+      }
+
+      let removedOrders = 0;
+      if (matched.length > 0) {
+        const del = await tx.supplierOrderItem.deleteMany({
+          where: { id: { in: matched.map((m) => m.id) }, status: 'PENDING' },
+        });
+        removedOrders = del.count;
+      }
+
+      let deactivated = false;
+      if (dto.action === 'REMOVE_ORDER_AND_DEACTIVATE' && product.isActive) {
+        await tx.product.update({
+          where: { id: product.id },
+          data: {
+            isActive: false,
+            deactivatedAt: new Date(),
+            deactivatedById: userId,
+            deactivationReason: dto.reason?.trim() || 'Desactivado desde alertas en tránsito',
+          },
+        });
+        deactivated = true;
+      }
+
+      return {
+        ok: true,
+        productId: product.id,
+        productCode: product.code,
+        removedOrders,
+        deactivated,
+      };
+    });
   }
 
   // ── Mercancia recien llegada (para vendedores, almacen, compras y gerencia) ──

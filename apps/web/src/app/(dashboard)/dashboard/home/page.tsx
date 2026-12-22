@@ -305,14 +305,38 @@ export default function HomeDashboardPage() {
                         <PackageX size={14} className="text-amber-400" />
                         <span className="text-xs font-semibold text-amber-400 uppercase tracking-wider">Quiebre de inventario</span>
                       </div>
-                      <p className={`text-2xl font-bold ${
+                      <p className={`text-2xl font-bold tabular-nums ${
                         homeData.stockout.pct >= 30 ? 'text-red-400' : homeData.stockout.pct >= 15 ? 'text-amber-400' : 'text-emerald-400'
                       }`}>{homeData.stockout.pct}%</p>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {homeData.stockout.agotados.toLocaleString()} agotados de {homeData.stockout.total.toLocaleString()} artículos
                       </p>
+                      {typeof homeData.stockout.enTransito === 'number' && (
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs">
+                          <span className="text-slate-300">
+                            <span className="font-semibold tabular-nums">{(homeData.stockout.sinPedir ?? 0).toLocaleString()}</span> sin pedir ({homeData.stockout.pctSinPedir ?? 0}%)
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <button
+                            type="button"
+                            onClick={() => router.push('/inventory/alerts?report=en-transito')}
+                            className="text-sky-400 hover:text-sky-300"
+                          >
+                            <span className="font-semibold tabular-nums">{homeData.stockout.enTransito.toLocaleString()}</span> en tránsito
+                          </button>
+                          {(homeData.stockout.enTransitoVencidos ?? 0) > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => router.push('/inventory/alerts?report=en-transito&overdue=1')}
+                              className="px-1.5 py-0.5 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 font-medium tabular-nums"
+                            >
+                              {homeData.stockout.enTransitoVencidos} con +30d
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    <button onClick={() => router.push('/inventory/alerts')} className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5">
+                    <button onClick={() => router.push('/inventory/alerts')} className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-0.5 shrink-0">
                       Ver <ChevronRight size={14} />
                     </button>
                   </div>

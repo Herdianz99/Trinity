@@ -16,11 +16,29 @@ type AlertItem = {
   daysOutOfStock: number | null;
   costoConBrechaUsd: number;
   inventoryValueBregaUsd: number;
-  alerts: { agotado: boolean; negativo: boolean; bajoMinimo: boolean; sinRotacion: string | null; exceso: boolean };
+  inTransit?: {
+    orderCount: number;
+    totalQtyOrdered: number;
+    oldestOrderedAt: string;
+    daysInTransit: number;
+    isOverdue: boolean;
+    supplierName: string;
+    observation: string | null;
+  } | null;
+  alerts: {
+    agotado: boolean;
+    agotadoSinPedir?: boolean;
+    enTransito?: boolean;
+    negativo: boolean;
+    bajoMinimo: boolean;
+    sinRotacion: string | null;
+    exceso: boolean;
+  };
 };
 
 const REPORT_TITLES: Record<string, string> = {
-  agotados: 'Articulos Agotados',
+  agotados: 'Articulos Agotados (Sin Pedir)',
+  'en-transito': 'Articulos Agotados en Transito',
   negativos: 'Articulos en Negativo (Sobrevendidos)',
   'bajo-minimo': 'Articulos Bajo Minimo',
   'sin-rotacion': 'Articulos Sin Rotacion',
@@ -57,10 +75,21 @@ export class InventoryAlertsPdfService {
     const doc = new PDFDocument({ size: 'LETTER', layout: 'portrait', margins: { top: 40, bottom: 40, left: 40, right: 40 }, bufferPages: true });
 
     // Header
+    const showTransit = report === 'en-transito';
+    const overdueCount = showTransit ? items.filter((i) => i.inTransit?.isOverdue).length : 0;
     doc.fontSize(16).font('Helvetica-Bold').text(company, 40, 40);
     doc.fontSize(12).font('Helvetica-Bold').text(title, 40, 60);
-    doc.fontSize(9).font('Helvetica').text(period ? `Periodo (ventas / exceso): ${period}` : '', 40, 76);
-    doc.text(`Generado: ${new Date().toLocaleDateString('es-VE')}  |  ${items.length} articulos`, 40, 88);
+    doc.fontSize(9).font('Helvetica').text(
+      showTransit
+        ? (period || 'Todos los proveedores')
+        : (period ? `Periodo (ventas / exceso): ${period}` : ''),
+      40,
+      76,
+    );
+    const countLine = showTransit
+      ? `Generado: ${new Date().toLocaleDateString('es-VE')}  |  ${items.length} articulos  |  ${overdueCount} con +30 dias`
+      : `Generado: ${new Date().toLocaleDateString('es-VE')}  |  ${items.length} articulos`;
+    doc.text(countLine, 40, 88);
     doc.moveTo(40, 104).lineTo(doc.page.width - 40, 104).stroke('#94a3b8');
 
     // El valor del stock parado (costo + brecha) solo aplica a Exceso y Sin rotacion.
@@ -68,9 +97,19 @@ export class InventoryAlertsPdfService {
     // En Agotados/Negativos, las columnas de fecha muestran "cuando quedo agotado".
     const showOutOfStock = report === 'agotados' || report === 'negativos';
 
-    // Carta vertical: ancho util ~532 (x de 40 a 572). Sin columna Proveedor;
-    // el codigo del articulo + Ref. Proveedor van juntos en la primera columna.
-    const columns = showValor
+    // Carta vertical: ancho util ~532 (x de 40 a 572).
+    const columns = showTransit
+      ? [
+          { label: 'Codigo / Ref.', x: 40, width: 78 },
+          { label: 'Producto', x: 120, width: 136 },
+          { label: 'Proveedor', x: 258, width: 84 },
+          { label: 'Stock', x: 344, width: 28, align: 'right' as const },
+          { label: 'Ped.', x: 374, width: 32, align: 'right' as const },
+          { label: 'Fecha ped.', x: 410, width: 54 },
+          { label: 'Dias', x: 466, width: 30, align: 'right' as const },
+          { label: 'Observacion', x: 500, width: 72 },
+        ]
+      : showValor
       ? [
           { label: 'Codigo / Ref.', x: 40, width: 84 },
           { label: 'Producto', x: 126, width: 118 },
@@ -105,14 +144,30 @@ export class InventoryAlertsPdfService {
     doc.fontSize(8).font('Helvetica');
     for (const it of items) {
       let estado = '';
-      if (it.alerts.negativo) estado = 'Negativo';
+      if (it.alerts.negativo) estado = it.alerts.enTransito ? 'Negativo (Trans.)' : 'Negativo';
+      else if (it.alerts.enTransito) estado = `En transito (${it.inTransit?.daysInTransit ?? 0}d)`;
       else if (it.alerts.agotado) estado = 'Agotado';
       else if (it.alerts.sinRotacion) estado = NIVEL_LABEL[it.alerts.sinRotacion] || '';
       else if (it.alerts.exceso) estado = `Exceso (${it.daysOfInventory} d)`;
       else if (it.alerts.bajoMinimo) estado = 'Bajo minimo';
 
       const codigoCell = it.supplierRef ? `${it.productCode}\nRef: ${it.supplierRef}` : it.productCode;
-      const values = showValor
+      const values = showTransit
+        ? [
+            codigoCell,
+            it.productName,
+            it.inTransit?.supplierName || 'Sin proveedor',
+            String(it.currentStock),
+            it.inTransit
+              ? (it.inTransit.orderCount > 1
+                  ? `${it.inTransit.totalQtyOrdered}\n(${it.inTransit.orderCount} ped.)`
+                  : String(it.inTransit.totalQtyOrdered))
+              : '-',
+            it.inTransit ? this.fmtDate(it.inTransit.oldestOrderedAt) : '-',
+            it.inTransit ? `${it.inTransit.daysInTransit}d${it.inTransit.isOverdue ? ' !' : ''}` : '-',
+            it.inTransit?.observation || '-',
+          ]
+        : showValor
         ? [
             codigoCell,
             it.productName,
@@ -149,11 +204,14 @@ export class InventoryAlertsPdfService {
         y = 40;
       }
 
-      doc.fillColor('#1e293b');
       for (let i = 0; i < columns.length; i++) {
-        doc.text(values[i] || '', columns[i].x, y, { width: columns[i].width, align: columns[i].align, lineBreak: true });
+        const isOverdueDaysCell = showTransit && i === 6 && !!it.inTransit?.isOverdue;
+        doc
+          .font(isOverdueDaysCell ? 'Helvetica-Bold' : 'Helvetica')
+          .fillColor(isOverdueDaysCell ? '#b91c1c' : '#1e293b')
+          .text(values[i] || '', columns[i].x, y, { width: columns[i].width, align: columns[i].align, lineBreak: true });
       }
-      doc.fillColor('#000');
+      doc.font('Helvetica').fillColor('#000');
       y += rowHeight;
     }
 

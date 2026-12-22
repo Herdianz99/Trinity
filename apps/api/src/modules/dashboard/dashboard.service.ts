@@ -15,6 +15,11 @@ import {
   buildDifferentialFundSummary,
   DifferentialFundSummary,
 } from '../../common/brecha-fund';
+import {
+  matchPendingOrdersToProducts,
+  computeStockoutBreakdown,
+  type StockoutBreakdown,
+} from '../inventory-analysis/inventory-transit.rules';
 
 const IVA_MULTIPLIERS: Record<IvaType, number> = {
   EXEMPT: 1,
@@ -260,23 +265,44 @@ export class DashboardService {
 
   // ── KPI: Quiebre de inventario (Compras) ───────────────────────────────────
   // % de artículos agotados = productos ACTIVOS no-servicio con stock <= 0 sobre el total
-  // de productos activos no-servicio. Mismo universo que las alertas de "agotados"
-  // (inventory-analysis). El % se redondea a entero.
-  private async getStockoutRate(): Promise<{ agotados: number; total: number; pct: number }> {
-    const rows = await this.prisma.$queryRaw<Array<{ total: number; agotados: number }>>`
-      WITH st AS (
-        SELECT p.id, COALESCE(SUM(s.quantity), 0) AS q
+  // de productos activos no-servicio. Mismo universo y motor de cruce que /inventory/alerts
+  // (inventory-transit.rules) para desglosar sinPedir vs enTransito (y vencidos >= 30d).
+  private async getStockoutRate(): Promise<StockoutBreakdown> {
+    const [rows, pendingOrders] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ id: string; code: string; supplierRef: string | null; q: number }>>`
+        SELECT p.id, p.code, p."supplierRef", COALESCE(SUM(s.quantity), 0)::double precision AS q
         FROM "Product" p
         LEFT JOIN "Stock" s ON s."productId" = p.id
         WHERE p."isActive" = true AND p."isService" = false
-        GROUP BY p.id
-      )
-      SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE q <= 0)::int AS agotados
-      FROM st
-    `;
-    const total = rows[0]?.total || 0;
-    const agotados = rows[0]?.agotados || 0;
-    return { agotados, total, pct: total > 0 ? Math.round((agotados / total) * 100) : 0 };
+        GROUP BY p.id, p.code, p."supplierRef"
+      `,
+      this.prisma.supplierOrderItem.findMany({
+        where: { status: 'PENDING' },
+        select: {
+          id: true,
+          productId: true,
+          supplierRef: true,
+          quantityOrdered: true,
+          orderedAt: true,
+          supplierId: true,
+          supplierName: true,
+          observation: true,
+        },
+      }),
+    ]);
+
+    const transitMap = matchPendingOrdersToProducts(
+      rows.map((r) => ({ id: r.id, code: r.code, supplierRef: r.supplierRef })),
+      pendingOrders,
+      new Date(),
+    );
+
+    return computeStockoutBreakdown(
+      rows.map((r) => ({
+        currentStock: Number(r.q) || 0,
+        inTransit: transitMap.get(r.id) || null,
+      })),
+    );
   }
 
   // ── KPI: Alerta de utilidad mínima (opt-in por empresa) ────────────────────

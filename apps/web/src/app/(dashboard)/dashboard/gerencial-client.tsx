@@ -142,7 +142,15 @@ interface DashboardData {
     vsLastPeriod: number | null;
   };
   inventory: {
-    stockout: { agotados: number; total: number; pct: number };
+    stockout: {
+      agotados: number;
+      total: number;
+      pct: number;
+      sinPedir?: number;
+      pctSinPedir?: number;
+      enTransito?: number;
+      enTransitoVencidos?: number;
+    };
     countAccuracy: {
       d15: CountAccuracyWindow;
       d30: CountAccuracyWindow;
@@ -569,23 +577,42 @@ export default function DashboardGerencialClient() {
           {data.inventory && (
             <div className={`grid grid-cols-1 ${data.inventory.lowMargin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-4`}>
               {/* Quiebre de inventario (Compras) */}
-              <Link
-                href="/inventory/alerts"
-                className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5 block cursor-pointer transition-colors hover:border-amber-500/40 hover:bg-slate-800/80"
-              >
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-xs text-slate-400 font-medium uppercase tracking-wider">Quiebre de inventario</span>
-                  <div className="p-2 rounded-lg bg-amber-500/15 text-amber-400"><PackageX size={20} /></div>
-                </div>
-                <p className={`text-2xl font-bold tabular-nums mb-1 ${
-                  data.inventory.stockout.pct >= 30 ? 'text-red-400' : data.inventory.stockout.pct >= 15 ? 'text-amber-400' : 'text-emerald-400'
-                }`}>
-                  {data.inventory.stockout.pct}%
-                </p>
-                <span className="text-xs text-slate-500">
-                  {data.inventory.stockout.agotados.toLocaleString()} agotados de {data.inventory.stockout.total.toLocaleString()} artículos
-                </span>
-              </Link>
+              <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5 transition-colors hover:border-amber-500/40 hover:bg-slate-800/80">
+                <Link href="/inventory/alerts" className="block">
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-xs text-slate-400 font-medium uppercase tracking-wider">Quiebre de inventario</span>
+                    <div className="p-2 rounded-lg bg-amber-500/15 text-amber-400"><PackageX size={20} /></div>
+                  </div>
+                  <p className={`text-2xl font-bold tabular-nums mb-1 ${
+                    data.inventory.stockout.pct >= 30 ? 'text-red-400' : data.inventory.stockout.pct >= 15 ? 'text-amber-400' : 'text-emerald-400'
+                  }`}>
+                    {data.inventory.stockout.pct}%
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {data.inventory.stockout.agotados.toLocaleString()} agotados de {data.inventory.stockout.total.toLocaleString()} artículos
+                  </p>
+                </Link>
+                {typeof data.inventory.stockout.enTransito === 'number' && (
+                  <div className="mt-2 pt-2 border-t border-slate-700/50 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <Link href="/inventory/alerts?report=agotados" className="text-slate-300 hover:text-white transition-colors">
+                      <span className="font-semibold tabular-nums">{(data.inventory.stockout.sinPedir ?? 0).toLocaleString()}</span> sin pedir ({data.inventory.stockout.pctSinPedir ?? 0}%)
+                    </Link>
+                    <span className="text-slate-600">·</span>
+                    <Link href="/inventory/alerts?report=en-transito" className="text-sky-400 hover:text-sky-300 transition-colors">
+                      <span className="font-semibold tabular-nums">{data.inventory.stockout.enTransito.toLocaleString()}</span> en tránsito
+                    </Link>
+                    {(data.inventory.stockout.enTransitoVencidos ?? 0) > 0 && (
+                      <Link
+                        href="/inventory/alerts?report=en-transito&overdue=1"
+                        className="ml-auto px-1.5 py-0.5 rounded bg-red-500/15 border border-red-500/30 text-red-300 hover:bg-red-500/25 font-medium tabular-nums transition-colors"
+                        title="Artículos en tránsito con 30 días o más sin llegar"
+                      >
+                        {data.inventory.stockout.enTransitoVencidos} con +30d
+                      </Link>
+                    )}
+                  </div>
+                )}
+              </div>
 
               {/* Precisión de conteo (Auditoría) con selector 15/30 días */}
               <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5">

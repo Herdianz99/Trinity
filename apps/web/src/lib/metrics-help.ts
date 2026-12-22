@@ -215,7 +215,7 @@ const DASHBOARD_HELP: MetricHelp[] = [
     seccion: 'Inventario (no dependen del período)',
     titulo: 'Quiebre de inventario',
     formula: 'productos con stock ≤ 0 ÷ productos activos × 100',
-    explicacion: 'Foto del stock actual sumando todos los almacenes. No incluye servicios ni productos inactivos.',
+    explicacion: 'Foto del stock actual sumando todos los almacenes (no incluye servicios ni inactivos). Desglosa cuántos agotados siguen sin pedir vs cuántos ya están En tránsito en /pedidos, resaltando los que superan 30 días sin llegar.',
   },
   {
     key: 'dashPrecision',
