@@ -34,6 +34,8 @@ export default function BarcodeSessionPage() {
   const scannerControlsRef = useRef<{ stop: () => void } | null>(null);
   const lastScanRef = useRef<{ code: string; count: number }>({ code: '', count: 0 });
   const firstCodeRef = useRef<string | null>(null); // espejo para leer dentro de los closures del escáner
+  const scanModeRef = useRef<'search' | 'capture'>('capture');
+  const scanSessionIdRef = useRef(0);
 
   useEffect(() => { document.title = 'Sesión de códigos de barras | Trinity ERP'; }, []);
 
@@ -58,6 +60,7 @@ export default function BarcodeSessionPage() {
 
   // ── Motor de escaneo (BarcodeDetector nativo + ZXing), igual que el POS/Sesión de fotos ──
   function stopScanner() {
+    scanSessionIdRef.current += 1;
     if (scannerControlsRef.current) { scannerControlsRef.current.stop(); scannerControlsRef.current = null; }
     lastScanRef.current = { code: '', count: 0 };
   }
@@ -68,10 +71,55 @@ export default function BarcodeSessionPage() {
     return lastScanRef.current.count >= 2;
   }
 
-  // Cada lectura estable pasa por aquí: 1ra vez captura, 2da vez confirma (o rechaza si no coincide).
+  // Busca el producto por código escaneado (código interno de etiqueta, código de barras o ref. proveedor)
+  async function resolveScanned(rawCode: string, fromScanner = true) {
+    const code = rawCode.trim();
+    if (!code) return;
+    try {
+      const res = await fetch(`/api/proxy/products?search=${encodeURIComponent(code)}&limit=30`);
+      const data = await res.json();
+      const list: FoundProduct[] = data.data || [];
+      const upper = code.toUpperCase();
+      // Auto-selecciona por match EXACTO: código interno o código de barras son únicos;
+      // supplierRef NO es único, así que solo si coincide con un único producto.
+      const bySupplierRef = list.filter((p) => p.supplierRef?.trim().toUpperCase() === upper);
+      const exact =
+        list.find((p) => p.code.trim().toUpperCase() === upper) ||
+        list.find((p) => p.barcode?.trim() === code) ||
+        (bySupplierRef.length === 1 ? bySupplierRef[0] : null) ||
+        (list.length === 1 ? list[0] : null);
+      if (exact) {
+        setSelected(exact);
+        setResults([]);
+        setQuery('');
+        setMsg(null);
+      } else {
+        setQuery(code);
+        setResults(list);
+        if (fromScanner) {
+          setMsg(list.length === 0
+            ? { type: 'err', text: `Sin resultados para "${code}"` }
+            : { type: 'ok', text: `Varios coinciden con "${code}" — elige el correcto` });
+        } else if (list.length === 0) {
+          setMsg({ type: 'err', text: `Sin resultados para "${code}"` });
+        } else {
+          setMsg(null);
+        }
+      }
+    } catch {
+      setQuery(code);
+    }
+  }
+
+  // Cada lectura estable pasa por aquí: en modo búsqueda resuelve el producto; en modo captura confirma en 2 lecturas.
   function onScanned(code: string) {
+    const mode = scanModeRef.current;
     setScannerActive(false);
     stopScanner();
+    if (mode === 'search') {
+      resolveScanned(code, true);
+      return;
+    }
     if (!firstCodeRef.current) {
       firstCodeRef.current = code;
       setFirstCode(code);
@@ -88,7 +136,7 @@ export default function BarcodeSessionPage() {
     }
   }
 
-  async function startNativeDetector(): Promise<boolean> {
+  async function startNativeDetector(sessionId: number): Promise<boolean> {
     const BD = (window as any).BarcodeDetector;
     if (!BD) return false;
     let formats = NATIVE_BARCODE_FORMATS;
@@ -99,7 +147,10 @@ export default function BarcodeSessionPage() {
     } catch { /* usar lista por defecto */ }
     const detector = new BD({ formats });
     const stream = await navigator.mediaDevices.getUserMedia(SCANNER_VIDEO_CONSTRAINTS);
-    if (!videoRef.current) { stream.getTracks().forEach((t) => t.stop()); return false; }
+    if (sessionId !== scanSessionIdRef.current || !videoRef.current) {
+      stream.getTracks().forEach((t) => t.stop());
+      return false;
+    }
     videoRef.current.srcObject = stream;
     await videoRef.current.play().catch(() => {});
     let stopped = false;
@@ -127,9 +178,10 @@ export default function BarcodeSessionPage() {
     return true;
   }
 
-  async function startZxingScanner() {
+  async function startZxingScanner(sessionId: number) {
     const { BrowserMultiFormatReader } = await import('@zxing/browser');
     const { DecodeHintType, BarcodeFormat } = await import('@zxing/library');
+    if (sessionId !== scanSessionIdRef.current) return;
     const hints = new Map<number, any>();
     hints.set(DecodeHintType.POSSIBLE_FORMATS, [
       BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.CODE_128, BarcodeFormat.CODE_39,
@@ -139,20 +191,30 @@ export default function BarcodeSessionPage() {
     const controls = await codeReader.decodeFromConstraints(SCANNER_VIDEO_CONSTRAINTS, videoRef.current, (result) => {
       if (result) { const code = result.getText(); if (code && confirmScan(code)) onScanned(code); }
     });
+    if (sessionId !== scanSessionIdRef.current) {
+      controls.stop();
+      return;
+    }
     scannerControlsRef.current = { stop: () => controls.stop() };
   }
 
-  async function startScan() {
+  async function startScan(mode: 'search' | 'capture') {
     if (scannerActive) { setScannerActive(false); stopScanner(); return; }
     if (typeof window !== 'undefined' && !window.isSecureContext) { setMsg({ type: 'err', text: 'La cámara requiere conexión HTTPS.' }); return; }
     if (!navigator.mediaDevices?.getUserMedia) { setMsg({ type: 'err', text: 'Este navegador no soporta la cámara' }); return; }
+    const sessionId = ++scanSessionIdRef.current;
+    scanModeRef.current = mode;
     try {
       lastScanRef.current = { code: '', count: 0 };
+      if (mode === 'search') setMsg(null);
       setScannerActive(true);
       await new Promise((r) => setTimeout(r, 100));
-      const nativeOk = await startNativeDetector();
-      if (!nativeOk) await startZxingScanner();
+      if (sessionId !== scanSessionIdRef.current) return;
+      const nativeOk = await startNativeDetector(sessionId);
+      if (sessionId !== scanSessionIdRef.current) return;
+      if (!nativeOk) await startZxingScanner(sessionId);
     } catch (err) {
+      if (sessionId !== scanSessionIdRef.current) return;
       setMsg({ type: 'err', text: err instanceof DOMException && err.name === 'NotAllowedError' ? 'Permiso de cámara denegado.' : 'No se pudo acceder a la cámara' });
       setScannerActive(false);
       stopScanner();
@@ -188,7 +250,10 @@ export default function BarcodeSessionPage() {
 
   // Al cambiar de producto (o salir), reiniciar captura y apagar cámara
   useEffect(() => { resetCapture(); setScannerActive(false); stopScanner(); }, [selected]);
-  useEffect(() => () => stopScanner(), []);
+  useEffect(() => () => {
+    stopScanner();
+    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+  }, []);
 
   // Cerrar el menu de reportes al hacer clic fuera
   useEffect(() => {
@@ -213,7 +278,7 @@ export default function BarcodeSessionPage() {
         </div>
         <div>
           <h1 className="text-2xl font-bold text-white">Sesión de códigos de barras</h1>
-          <p className="text-slate-400 text-sm">Busca un artículo, escanea el código dos veces y guarda</p>
+          <p className="text-slate-400 text-sm">Busca o escanea un artículo, captura su código dos veces y guarda</p>
         </div>
       </div>
 
@@ -252,16 +317,39 @@ export default function BarcodeSessionPage() {
 
       {!selected ? (
         <>
-          <div className="relative mb-3">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => doSearch(e.target.value)}
-              placeholder="Código, nombre o Ref. Proveedor..."
-              className="input-field pl-10 w-full"
-            />
+          <div className="flex gap-2 mb-3">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={18} />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => doSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && query.trim()) {
+                    e.preventDefault();
+                    if (searchTimeout.current) clearTimeout(searchTimeout.current);
+                    resolveScanned(query, false);
+                  }
+                }}
+                placeholder="Código, nombre o Ref. Proveedor..."
+                className="input-field pl-10 w-full"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => startScan('search')}
+              title="Escanear código para buscar artículo"
+              aria-label="Escanear código para buscar artículo"
+              className={`px-3 rounded-lg border flex items-center justify-center transition-colors ${scannerActive ? 'bg-red-500/20 border-red-500/30 text-red-400' : 'bg-slate-700/50 border-slate-600 text-slate-300 hover:text-white'}`}
+            >
+              <ScanLine size={20} />
+            </button>
           </div>
+          {scannerActive && (
+            <div className="mb-3 rounded-lg overflow-hidden border border-slate-700">
+              <video ref={videoRef} autoPlay playsInline muted className="w-full max-h-48 object-cover" />
+            </div>
+          )}
           <div className="card divide-y divide-slate-700/40">
             {results.map((p) => (
               <button key={p.id} onClick={() => { setSelected(p); setResults([]); setQuery(''); setMsg(null); }}
@@ -328,7 +416,7 @@ export default function BarcodeSessionPage() {
               </button>
             </>
           ) : (
-            <button onClick={startScan}
+            <button onClick={() => startScan('capture')}
               className={`w-full flex items-center justify-center gap-2 py-3 rounded-lg font-medium transition-colors ${scannerActive ? 'bg-red-500/20 text-red-400 border border-red-500/30' : 'btn-primary'}`}>
               <ScanLine size={20} />
               {scannerActive ? 'Cancelar' : firstCode ? 'Escanear otra vez para confirmar' : 'Escanear código'}

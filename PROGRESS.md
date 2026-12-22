@@ -44,6 +44,12 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 📷 Escáner de búsqueda en Sesión de códigos de barras (`/catalog/barcode-session`) (2026-12-22, Sesión 213) — ⏳ PENDIENTE DE DEPLOY
+- **Web (`apps/web/src/app/(dashboard)/catalog/barcode-session/page.tsx`, sin migraciones):**
+  - Agregado el botón de escaneo con cámara (`ScanLine`, mismo patrón que `/catalog/photo-session`: `BarcodeDetector` nativo con fallback a ZXing y confirmación de 2 lecturas seguidas) junto al buscador inicial de artículos para leer etiquetas internas con el código del sistema (además de `barcode` o `supplierRef`) y seleccionar automáticamente el producto al haber coincidencia exacta.
+  - Reutiliza el motor de cámara existente diferenciando el modo `search` (búsqueda/selección del artículo) del modo `capture` (doble escaneo para confirmar y guardar el código de barras real), con control de sesión (`scanSessionIdRef`) para evitar fugas de stream y soporte de `Enter` en el buscador para lectores USB/Bluetooth.
+  - Verificado en local con `tsc --noEmit` en `apps/web` (0 errores).
+
 ## 📦 Control de Recepción de Compras y Rendimiento SLA (Almacén ↔ Compras) (2026-12-21, Sesión 212) — ⏳ PENDIENTE DE DEPLOY
 - **Spec y plan:** `docs/superpowers/specs/2026-12-21-recepcion-compras-sla-design.md` y `docs/superpowers/plans/2026-12-21-recepcion-compras-sla.md`.
 - **BD (migración idempotente `20261221200000_purchase_receptions_sla`, espejada en `deploy/fix-schema.sql`):**

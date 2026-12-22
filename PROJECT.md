@@ -99,6 +99,9 @@ Tienda online, Chatbot WhatsApp, POS offline, CRM.
 
 ---
 
+#### Sesión 213 (2026-12-22) — Escáner de búsqueda en Sesión de códigos de barras (`/catalog/barcode-session`)
+- **Web (`catalog/barcode-session/page.tsx`, sin migraciones):** agregado botón de escaneo con cámara (`ScanLine`, mismo motor híbrido `BarcodeDetector` + ZXing de `/catalog/photo-session`) junto al buscador inicial para leer etiquetas internas con el código del sistema (`code`, `barcode` o `supplierRef` único) y abrir el producto automáticamente para luego escanear y guardar su código de barras real; soporta también `Enter` para lectores físicos.
+
 #### Sesión 212 (2026-12-21) — Control de Recepción de Compras y Rendimiento SLA (Almacén ↔ Compras)
 - **Spec y plan:** `docs/superpowers/specs/2026-12-21-recepcion-compras-sla-design.md` y `docs/superpowers/plans/2026-12-21-recepcion-compras-sla.md`.
 - **BD (migración idempotente `20261221200000_purchase_receptions_sla` + `deploy/fix-schema.sql`):** opt-in `CompanyConfig.purchaseReceptionEnabled` (default `false`), `warehouseCertSlaHours` (default `72`) y `purchaseEntrySlaHours` (default `24`); nuevos modelos `PurchaseReception` (`RCP-0001`, 1-a-1 con `PurchaseOrder`) y `PurchaseReceptionPhoto` (`INVOICE`/`ISSUE` en Spaces).
