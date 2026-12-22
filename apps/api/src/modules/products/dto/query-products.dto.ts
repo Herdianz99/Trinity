@@ -42,6 +42,13 @@ export class QueryProductsDto {
   @IsBoolean()
   excludeIva?: boolean;
 
+  // Catalogo con fotos: aplicar IVA + brecha forzada (misma formula que caja fiscal del POS con "Agregar brecha").
+  @ApiProperty({ required: false, description: 'Catalogo con fotos: aplicar IVA + brecha configurada en /config (sin duplicar a los que ya tienen brecha)' })
+  @IsOptional()
+  @Transform(toBool)
+  @IsBoolean()
+  applyBrecha?: boolean;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()

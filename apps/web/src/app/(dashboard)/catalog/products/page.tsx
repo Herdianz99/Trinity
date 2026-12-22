@@ -14,6 +14,12 @@ import DeactivateProductModal, { formatDeactivation, formatSaleBlock } from '@/c
 const CATALOG_EXCLUDED_KEY = 'catalogPhotos.excludedCategories';
 const CATALOG_CONDITIONS_KEY = 'catalogPhotos.withConditions';
 const CATALOG_EXCLUDE_IVA_KEY = 'catalogPhotos.excludeIva';
+const CATALOG_PRICE_MODE_KEY = 'catalogPhotos.priceMode';
+type CatalogPriceMode = 'with_iva' | 'without_iva' | 'iva_brecha';
+function parseCatalogPriceMode(savedMode: string | null, savedLegacyExcludeIva: string | null): CatalogPriceMode {
+  if (savedMode === 'with_iva' || savedMode === 'without_iva' || savedMode === 'iva_brecha') return savedMode;
+  return savedLegacyExcludeIva === 'true' ? 'without_iva' : 'with_iva';
+}
 type CatalogConditions = '' | 'usd' | 'bcv';
 const CATALOG_CONDITION_OPTIONS: { value: CatalogConditions; label: string; hint?: string }[] = [
   { value: '', label: 'Sin condiciones' },
@@ -90,8 +96,9 @@ export default function ProductsPage() {
   const [catalogExcluded, setCatalogExcluded] = useState<Set<string>>(new Set());
   // Contraportada con las condiciones de pago: sin / "Condiciones $" / "Condiciones BCV" (se recuerda).
   const [catalogConditions, setCatalogConditions] = useState<CatalogConditions>('usd');
-  // Precios con IVA (default) o sin IVA (dividido entre el multiplicador de IVA; se recuerda).
-  const [catalogExcludeIva, setCatalogExcludeIva] = useState(false);
+  // Modo de precio en el catalogo: Con IVA (default), Sin IVA o IVA + BRECHA (se recuerda).
+  const [catalogPriceMode, setCatalogPriceMode] = useState<CatalogPriceMode>('with_iva');
+  const [bregaGlobalPct, setBregaGlobalPct] = useState(0);
   const [catalogGenerating, setCatalogGenerating] = useState(false);
   const [catalogReadyFile, setCatalogReadyFile] = useState<File | null>(null);
 
@@ -126,11 +133,12 @@ export default function ProductsPage() {
   }, [page, search, filterCategory, filterBrand, filterSupplier, lowStock, onlyInactive, onlySaleBlocked, onlyOnSale, only5Pct]);
 
   const fetchMeta = useCallback(async () => {
-    const [catRes, brandRes, supRes, rateRes] = await Promise.all([
+    const [catRes, brandRes, supRes, rateRes, cfgRes] = await Promise.all([
       fetch('/api/proxy/categories'),
       fetch('/api/proxy/brands'),
       fetch('/api/proxy/suppliers'),
       fetch('/api/proxy/exchange-rate/today'),
+      fetch('/api/proxy/config'),
     ]);
     if (catRes.ok) setCategories(await catRes.json());
     if (brandRes.ok) setBrands(await brandRes.json());
@@ -138,6 +146,12 @@ export default function ProductsPage() {
     if (rateRes.ok) {
       const text = await rateRes.text();
       if (text) { try { const rate = JSON.parse(text); setExchangeRate(rate.rate || 0); } catch {} }
+    }
+    if (cfgRes.ok) {
+      try {
+        const cfg = await cfgRes.json();
+        setBregaGlobalPct(Number(cfg?.bregaGlobalPct) || 0);
+      } catch { /* ignore */ }
     }
   }, []);
 
@@ -180,7 +194,14 @@ export default function ProductsPage() {
       if (Array.isArray(saved)) setCatalogExcluded(new Set(saved));
     } catch { /* sin storage: todas tildadas */ }
     try { setCatalogConditions(parseCatalogConditions(localStorage.getItem(CATALOG_CONDITIONS_KEY))); } catch { /* ignore */ }
-    try { setCatalogExcludeIva(localStorage.getItem(CATALOG_EXCLUDE_IVA_KEY) === 'true'); } catch { /* ignore */ }
+    try {
+      setCatalogPriceMode(
+        parseCatalogPriceMode(
+          localStorage.getItem(CATALOG_PRICE_MODE_KEY),
+          localStorage.getItem(CATALOG_EXCLUDE_IVA_KEY),
+        ),
+      );
+    } catch { /* ignore */ }
     setShowCatalogModal(true);
   }
 
@@ -204,11 +225,13 @@ export default function ProductsPage() {
     const excluded = Array.from(catalogExcluded);
     if (excluded.length) params.set('excludeCategoryIds', excluded.join(','));
     if (catalogConditions) params.set('conditions', catalogConditions);
-    if (catalogExcludeIva) params.set('excludeIva', 'true');
+    if (catalogPriceMode === 'without_iva') params.set('excludeIva', 'true');
+    else if (catalogPriceMode === 'iva_brecha') params.set('applyBrecha', 'true');
     try {
       localStorage.setItem(CATALOG_EXCLUDED_KEY, JSON.stringify(excluded));
       localStorage.setItem(CATALOG_CONDITIONS_KEY, catalogConditions || 'none');
-      localStorage.setItem(CATALOG_EXCLUDE_IVA_KEY, catalogExcludeIva ? 'true' : 'false');
+      localStorage.setItem(CATALOG_PRICE_MODE_KEY, catalogPriceMode);
+      localStorage.setItem(CATALOG_EXCLUDE_IVA_KEY, catalogPriceMode === 'without_iva' ? 'true' : 'false');
     } catch { /* ignore */ }
     const url = `/api/proxy/products/report/catalog-photos/pdf?${params}`;
     const filename = 'Catalogo.pdf';
@@ -669,13 +692,13 @@ export default function ProductsPage() {
                     ))}
                   </div>
                   <p className="mt-4 mb-1.5 text-xs text-slate-400">Precios en el catalogo</p>
-                  <div className="flex items-center gap-5">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
                         type="radio"
-                        name="catalog-iva"
-                        checked={!catalogExcludeIva}
-                        onChange={() => setCatalogExcludeIva(false)}
+                        name="catalog-price-mode"
+                        checked={catalogPriceMode === 'with_iva'}
+                        onChange={() => setCatalogPriceMode('with_iva')}
                         className="border-slate-600 bg-slate-700 accent-indigo-500"
                       />
                       <span className="text-sm text-slate-200">Con IVA</span>
@@ -683,14 +706,34 @@ export default function ProductsPage() {
                     <label className="flex items-center gap-2 cursor-pointer select-none">
                       <input
                         type="radio"
-                        name="catalog-iva"
-                        checked={catalogExcludeIva}
-                        onChange={() => setCatalogExcludeIva(true)}
+                        name="catalog-price-mode"
+                        checked={catalogPriceMode === 'without_iva'}
+                        onChange={() => setCatalogPriceMode('without_iva')}
                         className="border-slate-600 bg-slate-700 accent-indigo-500"
                       />
                       <span className="text-sm text-slate-200">Sin IVA</span>
                     </label>
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="radio"
+                        name="catalog-price-mode"
+                        checked={catalogPriceMode === 'iva_brecha'}
+                        onChange={() => setCatalogPriceMode('iva_brecha')}
+                        className="border-slate-600 bg-slate-700 accent-indigo-500"
+                      />
+                      <span className="text-sm text-slate-200">
+                        IVA + BRECHA
+                        {bregaGlobalPct > 0 && (
+                          <span className="ml-1 text-xs text-slate-400">(+{bregaGlobalPct}%)</span>
+                        )}
+                      </span>
+                    </label>
                   </div>
+                  {catalogPriceMode === 'iva_brecha' && (
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      Aplica IVA y la brecha configurada en Configuración{bregaGlobalPct > 0 ? ` (${bregaGlobalPct}%)` : ''} a los artículos que no la tienen, igual que el POS en caja fiscal.
+                    </p>
+                  )}
                 </>
               );
             })()}

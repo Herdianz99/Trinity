@@ -40,7 +40,8 @@ export class ProductsCatalogPhotosReportService {
     if (query.isActive === false) f.push('Solo desactivados');
     if (query.saleBlocked) f.push('Solo bloqueados para la venta');
     if (query.excludeCategoryIds) f.push('Categorias seleccionadas (segmentado por categoria)');
-    if (query.excludeIva) f.push('Precios sin IVA');
+    if (query.applyBrecha) f.push('Precios IVA + brecha');
+    else if (query.excludeIva) f.push('Precios sin IVA');
     if (f.length === 0) return 'Todos los articulos (segmentado por categoria)';
     return f.join('  |  ');
   }
@@ -243,7 +244,11 @@ export class ProductsCatalogPhotosReportService {
       ty += 18;
       // Sin existencia: NO mostrar precio (al reponer puede llegar mas caro) -> leyenda "AGOTADO".
       if (it.stock > 0) {
-        const displayPrice = activeQuery.excludeIva ? it.priceDetalWithoutIva : it.priceDetal;
+        const displayPrice = activeQuery.applyBrecha
+          ? it.priceDetalWithBrecha
+          : activeQuery.excludeIva
+            ? it.priceDetalWithoutIva
+            : it.priceDetal;
         const priceUsd = `$${this.fmtNum(displayPrice)}`;
         doc.fontSize(10).font('Helvetica-Bold').fillColor('#15803d').text(priceUsd, x + padX, ty, { width: photoBoxW, lineBreak: false });
         // Existencia total (suma de almacenes) a la derecha del precio

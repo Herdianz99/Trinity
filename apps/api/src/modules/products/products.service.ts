@@ -16,6 +16,7 @@ import { SetSaleBlockDto } from './dto/set-sale-block.dto';
 import {
   resolveBregaPct,
   computeSellingPrices,
+  computePriceWithForcedBrega,
   effectiveGananciaDetalPct,
   isBelowMinGanancia,
   round2,
@@ -525,6 +526,9 @@ export class ProductsService {
               priceMayor: true,
               ivaType: true,
               gananciaPct: true,
+              gananciaMayorPct: true,
+              manualPrice: true,
+              isService: true,
               bregaApplies: true,
               categoryId: true,
               isActive: true,
@@ -543,9 +547,24 @@ export class ProductsService {
     const rate = rateRow?.rate || 0;
     const bregaGlobalPct = config?.bregaGlobalPct || 0;
     const items = products.map((p) => {
+      const categoryBregaPct = p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0;
       const bregaPct = resolveBregaPct({
         bregaApplies: p.bregaApplies,
-        categoryBregaPct: p.categoryId ? (catBregaMap.get(p.categoryId) ?? 0) : 0,
+        categoryBregaPct,
+        bregaGlobalPct,
+      });
+      // Misma formula que el POS en caja fiscal con "Agregar brecha" (no duplica brecha a productos que ya la llevan).
+      const forcedBrega = computePriceWithForcedBrega({
+        basePrice: p.priceDetal,
+        costUsd: p.costUsd,
+        gananciaPct: p.gananciaPct,
+        gananciaMayorPct: p.gananciaMayorPct,
+        priceType: 'DETAL',
+        ivaType: p.ivaType,
+        manualPrice: p.manualPrice,
+        isService: p.isService,
+        bregaApplies: p.bregaApplies,
+        categoryBregaPct,
         bregaGlobalPct,
       });
       return {
@@ -560,6 +579,7 @@ export class ProductsService {
       cost: p.costUsd,
       priceDetal: p.priceDetal,
       priceDetalWithoutIva: round2(p.priceDetal / (IVA_MULTIPLIERS[p.ivaType] || 1)),
+      priceDetalWithBrecha: forcedBrega.priceWithBrega,
       priceMayor: p.priceMayor,
       ivaType: p.ivaType,
       priceDetalBs: Math.round(p.priceDetal * rate * 100) / 100,
