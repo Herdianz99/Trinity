@@ -44,6 +44,25 @@
 5. **Fase 3 → ver `docs/CHATBOT-FASE3-PLAN.md` (reemplaza este punto; el servidor quedó en USD 12 / 2 GB).** Original: iniciar ya la **verificación de Meta Business** (lo que más tarda); crear servidor DigitalOcean para Chatwoot (~$24/mes, 4 GB, aparte de Trinity); instalar Chatwoot; webhook Chatwoot ↔ Trinity (canal ya previsto en `ChatbotConversation.channel`); conectar WhatsApp por coexistencia (verificar que Venezuela y Chatwoot la soporten); luego Instagram/Facebook.
 6. Al pasar a WhatsApp real: subir el tope mensual del bot si hace falta (hoy $20) y poner límite de gasto en la consola de Anthropic. La clave local `trinity-local-pruebas` vence a los 90 días (~2027-01-09).
 
+## 🏪 Exhibición: "No exhibible" (1 clic), Acciones en Recién llegados, Impacto Post-Exhibición y Auditoría (2026-12-24, Sesión 214) — ⏳ PENDIENTE DE DEPLOY
+- **Spec y plan:** `docs/superpowers/specs/2026-12-24-exhibicion-no-exhibible-impacto-design.md` y `docs/superpowers/plans/2026-12-24-exhibicion-no-exhibible-impacto.md`.
+- **BD (migración idempotente `20261224163000_exhibition_not_exhibitable`, espejada en `deploy/fix-schema.sql`):**
+  - Nuevas columnas en `Product`: `notExhibitable` (`BOOLEAN NOT NULL DEFAULT false`, indexada), `notExhibitableAt` y `notExhibitableById` (FK a `User`) para auditar quién marcó cada artículo y cuándo.
+  - Nuevos valores en `enum ExhibitionAction`: `MARKED_NOT_EXHIBITABLE` y `UNMARKED_NOT_EXHIBITABLE` para conservar trazabilidad completa en `ExhibitionEntry`.
+- **Motor puro y pruebas (`exhibition-impact.rules.ts` + `exhibition-impact.rules.check.ts` 5/5 OK, `recent-arrivals.rules.ts` + `recent-arrivals.rules.check.ts` 7/7 OK, `exhibition-pending.rules.check.ts` 8/8 OK):**
+  - Clasificación post-exhibición (`SOLD_OUT` / `TOOK_OFF` / `SOLD` / `NO_SALES` con flag `isRecent < 7d`), tasa de reactivación (`0 → vendió`), filtros rápidos (`zeroSalesBeforeOnly`, `minDaysBefore` `+15d`/`+30d`, `outcome`, `placedById`) y ordenamientos.
+  - En `recent-arrivals`: `notExhibitable` se excluye de `sinExhibir`, suma en `noExhibibles` y soporta filtro `exhibited = 'not_exhibitable'`.
+- **API (`exhibition`, `inventory-analysis`, `exhibition-report.service.ts`, `recent-arrivals-pdf.service.ts` — sin exponer `costUsd`, fechas Caracas):**
+  - `POST /exhibition/not-exhibitable` (transaccional, idempotente, rechaza con `400` si está actualmente exhibido, registra evento en `ExhibitionEntry`); `place()` limpia `notExhibitable*` automáticamente al exhibir.
+  - `GET /exhibition/products` soporta `exhibited=not_exhibitable`; `GET /exhibition/pending` excluye `notExhibitable = true` y filtra `everExhibited` únicamente a `action = 'PLACED'`.
+  - Nuevos endpoints de reporte gerencial: `GET /exhibition/impact` (`/xlsx`, `/pdf`) comparando ventas netas antes vs. después de exhibir en consultas SQL agregadas sin N+1, y `GET /exhibition/not-exhibitable` (`/xlsx`, `/pdf`) con resumen `byUser` por exhibidor.
+  - `RecentArrivalsPdfService`: muestra `NO EXH.` en la columna Exhibido y contador en cinta KPI.
+- **Web (`/exhibition`, `/exhibition/pendientes`, `/inventory/arrivals`, `/exhibition/reporte`, `place-exhibition-modal.tsx`):**
+  - Botón compacto **`No exhibible`** (1 clic directo con botón **`Deshacer`** en toast por 5,5 s) en `/exhibition`, `/exhibition/pendientes` y `/inventory/arrivals`, más **`Habilitar`** y filtro `No exhibibles`.
+  - En `/inventory/arrivals`: verifica permiso `'exhibicion'` (o `'*'`) vía `/api/proxy/auth/me` para mostrar los botones **`Exhibir`** (`PlaceExhibitionModal`), **`No exhibible`** y **`Habilitar`** únicamente a usuarios autorizados; los vendedores (`SELLER`) conservan la vista 100% de solo lectura.
+  - En `/exhibition/reporte`: 3 pestañas sincronizadas con URL (`?tab=actividad|impacto|no-exhibibles`): **`Actividad`** (con nuevas acciones), **`Impacto en ventas`** (`_components/impact-tab.tsx`, KPIs de reactivación, filtros rápidos, PDF y Excel) y **`No exhibibles`** (`_components/not-exhibitable-tab.tsx`, chips clicables de auditoría por exhibidor, acciones `Habilitar` / `Exhibir`, PDF y Excel).
+- **Verificado en local:** `prisma generate` (v5.22.0), `exhibition-impact.rules.check.ts` (**5/5 OK**), `exhibition-pending.rules.check.ts` (**8/8 OK**), `recent-arrivals.rules.check.ts` (**7/7 OK**), `tsc --noEmit` en `apps/api` y `apps/web`, y `nest build` con 0 errores.
+
 ## 📷 Escáner de búsqueda en Sesión de códigos de barras (`/catalog/barcode-session`) + Alertas En tránsito y Quiebre + Catálogo IVA+Brecha (2026-12-22, Sesión 213) — ✅ DESPLEGADO EN MAYOR (`6a92a6ef`) · ⏳ PENDIENTE EN EL RESTO
 - **Deploy 2026-12-22 en `mayor` (`trebolmayor`, `134.209.164.59:/opt/Trinity-mayor`, `:4001`/`:3001`, commit `6a92a6ef`):** 3 commits desplegados sin errores, 226 migraciones al día y schema sincronizado, `trinity-api-mayor` (`API health OK :4001`) y `trinity-web-mayor` (`HTTP 307`) online. Resto de empresas sin tocar.
 - **Escáner de búsqueda en `/catalog/barcode-session` (`apps/web/src/app/(dashboard)/catalog/barcode-session/page.tsx`, sin migraciones):**

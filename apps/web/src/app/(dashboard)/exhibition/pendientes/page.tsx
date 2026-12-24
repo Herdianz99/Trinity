@@ -19,6 +19,7 @@ import {
   Store,
   X,
   ArrowUpDown,
+  Ban,
 } from 'lucide-react';
 import {
   PlaceExhibitionModal,
@@ -140,7 +141,12 @@ export default function ExhibitionPendingPage() {
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    undo?: { productId: string; prevNotExhibitable: boolean };
+  } | null>(null);
 
   // Filtros
   const [searchInput, setSearchInput] = useState('');
@@ -180,9 +186,36 @@ export default function ExhibitionPendingPage() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 4000);
+    const t = setTimeout(() => setToast(null), toast.undo ? 5500 : 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  async function markNotExhibitable(productId: string, nextValue: boolean, isUndo = false) {
+    setMarkingId(productId);
+    try {
+      const res = await fetch('/api/proxy/exhibition/not-exhibitable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId, notExhibitable: nextValue }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Error al actualizar estado');
+      }
+      await fetchPending(true);
+      setToast({
+        type: 'success',
+        text: nextValue
+          ? 'Marcado como no exhibible — retirado de pendientes'
+          : 'Artículo habilitado nuevamente para exhibición',
+        undo: isUndo ? undefined : { productId, prevNotExhibitable: !nextValue },
+      });
+    } catch (e: any) {
+      setToast({ type: 'error', text: e?.message || 'Error al actualizar estado' });
+    } finally {
+      setMarkingId(null);
+    }
+  }
 
   const buildQueryParams = useCallback(
     (includePagination: boolean) => {
@@ -618,13 +651,22 @@ export default function ExhibitionPendingPage() {
       {/* Toast / Error */}
       {toast && (
         <div
-          className={`mb-3 px-4 py-2 rounded-lg text-sm border ${
+          className={`mb-3 px-4 py-2 rounded-lg text-sm border flex items-center justify-between gap-3 ${
             toast.type === 'success'
               ? 'bg-green-500/15 text-green-400 border-green-500/25'
               : 'bg-red-500/15 text-red-400 border-red-500/25'
           }`}
         >
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={() => markNotExhibitable(toast.undo!.productId, toast.undo!.prevNotExhibitable, true)}
+              className="shrink-0 px-2.5 py-1 rounded-md bg-slate-900/70 hover:bg-slate-900 text-slate-200 text-xs font-medium inline-flex items-center gap-1"
+            >
+              <RotateCcw size={12} /> Deshacer
+            </button>
+          )}
         </div>
       )}
       {error && (
@@ -755,9 +797,18 @@ export default function ExhibitionPendingPage() {
                             exhibitedQuantity: 0,
                           })
                         }
-                        className="px-3 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-xs font-medium inline-flex items-center gap-1"
+                        className="px-2.5 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-xs font-medium inline-flex items-center gap-1"
                       >
-                        <Plus size={14} /> Exhibir
+                        <Plus size={13} /> Exhibir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={markingId === item.id}
+                        onClick={() => markNotExhibitable(item.id, true)}
+                        title="Marcar como no exhibible (1 clic)"
+                        className="ml-1.5 px-2.5 py-1.5 rounded-lg text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        <Ban size={12} /> No exhibible
                       </button>
                       <button
                         type="button"
@@ -848,6 +899,14 @@ export default function ExhibitionPendingPage() {
                     className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 text-sm font-medium inline-flex items-center justify-center gap-1"
                   >
                     <Plus size={16} /> Exhibir
+                  </button>
+                  <button
+                    type="button"
+                    disabled={markingId === item.id}
+                    onClick={() => markNotExhibitable(item.id, true)}
+                    className="flex-1 px-3 py-2 rounded-lg text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-sm font-medium inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                  >
+                    <Ban size={15} /> No exhibible
                   </button>
                   <button
                     type="button"

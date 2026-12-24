@@ -1112,7 +1112,11 @@ export class InventoryAnalysisService {
     const validTypes = new Set(['ALL', 'NEW', 'RESTOCKED_OUT', 'RESTOCK']);
     const normType = (validTypes.has(params.type || '') ? params.type : 'ALL') as 'ALL' | ArrivalType;
     const normExh =
-      params.exhibited === 'true' || params.exhibited === 'false' ? params.exhibited : 'all';
+      params.exhibited === 'true' ||
+      params.exhibited === 'false' ||
+      params.exhibited === 'not_exhibitable'
+        ? params.exhibited
+        : 'all';
 
     const filter: RecentArrivalsFilter = {
       type: normType,
@@ -1122,7 +1126,15 @@ export class InventoryAnalysisService {
     };
 
     if (productIds.length === 0) {
-      const empty = { total: 0, nuevos: 0, volvieron: 0, reposiciones: 0, exhibidos: 0, sinExhibir: 0 };
+      const empty = {
+        total: 0,
+        nuevos: 0,
+        volvieron: 0,
+        reposiciones: 0,
+        exhibidos: 0,
+        sinExhibir: 0,
+        noExhibibles: 0,
+      };
       return {
         from: fromYmd,
         to: toYmd,
@@ -1145,6 +1157,7 @@ export class InventoryAnalysisService {
           priceDetal: true,
           isExhibited: true,
           exhibitedQuantity: true,
+          notExhibitable: true,
           categoryId: true,
           category: { select: { name: true } },
           brand: { select: { name: true } },
@@ -1172,6 +1185,7 @@ export class InventoryAnalysisService {
         priceDetal: p.priceDetal,
         isExhibited: p.isExhibited,
         exhibitedQuantity: p.exhibitedQuantity,
+        notExhibitable: p.notExhibitable,
         categoryId: p.categoryId,
         categoryName: p.category?.name || 'SIN CATEGORIA',
         brandName: p.brand?.name || null,

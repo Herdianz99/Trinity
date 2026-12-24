@@ -397,6 +397,7 @@ model User {
   employee                Employee?              @relation("EmployeeUser", fields: [employeeId], references: [id], onDelete: SetNull)
   deactivatedProducts     Product[]              @relation("ProductDeactivatedBy")
   saleBlockedProducts     Product[]              @relation("ProductSaleBlockedBy")
+  notExhibitableProducts  Product[]              @relation("ProductNotExhibitableBy")
   // Portal de pedidos (rol CLIENT): ficha de cliente vinculada a este usuario.
   customerId              String?                @unique
   customer                Customer?              @relation("CustomerPortalUser", fields: [customerId], references: [id], onDelete: SetNull)
@@ -699,6 +700,10 @@ model Product {
   exhibitedQuantity     Int                        @default(0) // unidades en vitrina ahora (0 = no exhibido)
   exhibitedSince        DateTime?
   exhibitionLocation    String?
+  notExhibitable        Boolean                    @default(false) // marcado 1-clic como "No exhibible"
+  notExhibitableAt      DateTime?
+  notExhibitableById    String?
+  notExhibitableBy      User?                      @relation("ProductNotExhibitableBy", fields: [notExhibitableById], references: [id], onDelete: SetNull)
   searchVector          Unsupported("tsvector")?
   searchKeywords        String                     @default("") // palabras de los sinonimos activos (las mantiene el trigger y SearchSynonymsService)
   stock                 Stock[]
@@ -729,6 +734,8 @@ model Product {
   totemAds              TotemAd[]
   createdAt             DateTime                   @default(now())
   updatedAt             DateTime                   @updatedAt
+
+  @@index([notExhibitable])
 }
 
 // Bitacora de costos y precios: la escribe el trigger product_price_log_trg (migracion
@@ -3276,6 +3283,8 @@ model BankMovement {
 enum ExhibitionAction {
   PLACED
   REMOVED
+  MARKED_NOT_EXHIBITABLE
+  UNMARKED_NOT_EXHIBITABLE
 }
 
 enum ExhibitionReason {

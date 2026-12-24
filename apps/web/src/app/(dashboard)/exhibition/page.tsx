@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Store, Search, Plus, X, Loader2, History, Camera, ChevronLeft, ChevronRight, Clock } from 'lucide-react';
+import { Store, Search, Plus, X, Loader2, History, Camera, ChevronLeft, ChevronRight, Clock, Ban, RotateCcw } from 'lucide-react';
 import { BarcodeScanner } from '@/components/barcode-scanner';
 import { PlaceExhibitionModal, ExhibitionHistoryModal } from './_components/place-exhibition-modal';
 
@@ -17,6 +17,9 @@ interface Prod {
   exhibitedSince: string | null;
   exhibitionLocation: string | null;
   daysExhibited: number | null;
+  notExhibitable: boolean;
+  notExhibitableAt: string | null;
+  notExhibitableBy: { id: string; name: string } | null;
   category: { id: string; name: string } | null;
   brand: { id: string; name: string } | null;
 }
@@ -32,13 +35,18 @@ export default function ExhibitionPage() {
   const [rows, setRows] = useState<Prod[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [exhibitedFilter, setExhibitedFilter] = useState<'all' | 'yes' | 'no'>('all');
+  const [exhibitedFilter, setExhibitedFilter] = useState<'all' | 'yes' | 'no' | 'not_exhibitable'>('all');
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const LIMIT = 50;
   const [processing, setProcessing] = useState(false);
-  const [message, setMessage] = useState<{ type: string; text: string } | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [message, setMessage] = useState<{
+    type: string;
+    text: string;
+    undo?: { productId: string; prevNotExhibitable: boolean };
+  } | null>(null);
   const [showScanner, setShowScanner] = useState(false);
 
   // Modal poner
@@ -64,6 +72,7 @@ export default function ExhibitionPage() {
       if (search) params.set('search', search);
       if (exhibitedFilter === 'yes') params.set('exhibited', 'true');
       if (exhibitedFilter === 'no') params.set('exhibited', 'false');
+      if (exhibitedFilter === 'not_exhibitable') params.set('exhibited', 'not_exhibitable');
       const res = await fetch(`/api/proxy/exhibition/products?${params}`);
       const data = await res.json();
       setRows(data.data || []);
@@ -79,8 +88,33 @@ export default function ExhibitionPage() {
   useEffect(() => { fetchRows(); }, [fetchRows]);
 
   useEffect(() => {
-    if (message) { const t = setTimeout(() => setMessage(null), 4000); return () => clearTimeout(t); }
+    if (message) {
+      const t = setTimeout(() => setMessage(null), message.undo ? 5500 : 4000);
+      return () => clearTimeout(t);
+    }
   }, [message]);
+
+  async function toggleNotExhibitable(productId: string, nextValue: boolean, isUndo = false) {
+    setTogglingId(productId);
+    try {
+      const res = await fetch('/api/proxy/exhibition/not-exhibitable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId, notExhibitable: nextValue }),
+      });
+      if (!res.ok) throw new Error((await res.json()).message || 'Error al actualizar estado');
+      await fetchRows(true);
+      setMessage({
+        type: 'success',
+        text: nextValue ? 'Artículo marcado como no exhibible' : 'Artículo habilitado para exhibir',
+        undo: isUndo ? undefined : { productId, prevNotExhibitable: !nextValue },
+      });
+    } catch (e: any) {
+      setMessage({ type: 'error', text: e.message || 'Error al actualizar estado' });
+    } finally {
+      setTogglingId(null);
+    }
+  }
 
   async function confirmRemove() {
     if (!removeTarget) return;
@@ -118,7 +152,13 @@ export default function ExhibitionPage() {
             <h1 className="text-2xl font-bold text-white">Exhibición</h1>
             <p className="text-sm text-slate-400">
               {total.toLocaleString('es-VE')}{' '}
-              {exhibitedFilter === 'yes' ? 'exhibidos' : exhibitedFilter === 'no' ? 'no exhibidos' : 'artículos'}
+              {exhibitedFilter === 'yes'
+                ? 'exhibidos'
+                : exhibitedFilter === 'no'
+                  ? 'no exhibidos'
+                  : exhibitedFilter === 'not_exhibitable'
+                    ? 'no exhibibles'
+                    : 'artículos'}
               {search ? ' (filtrado)' : ''}
             </p>
           </div>
@@ -158,12 +198,22 @@ export default function ExhibitionPage() {
           <option value="all">Todos</option>
           <option value="yes">Exhibidos</option>
           <option value="no">No exhibidos</option>
+          <option value="not_exhibitable">No exhibibles</option>
         </select>
       </div>
 
       {message && (
-        <div className={`mb-3 px-4 py-2 rounded-lg text-sm ${message.type === 'success' ? 'bg-green-500/15 text-green-400' : 'bg-red-500/15 text-red-400'}`}>
-          {message.text}
+        <div className={`mb-3 px-4 py-2 rounded-lg text-sm flex items-center justify-between gap-3 ${message.type === 'success' ? 'bg-green-500/15 text-green-400' : 'bg-red-500/15 text-red-400'}`}>
+          <span>{message.text}</span>
+          {message.undo && (
+            <button
+              type="button"
+              onClick={() => toggleNotExhibitable(message.undo!.productId, message.undo!.prevNotExhibitable, true)}
+              className="shrink-0 px-2.5 py-1 rounded-md bg-slate-900/70 hover:bg-slate-900 text-slate-200 text-xs font-medium inline-flex items-center gap-1"
+            >
+              <RotateCcw size={12} /> Deshacer
+            </button>
+          )}
         </div>
       )}
 
@@ -190,13 +240,22 @@ export default function ExhibitionPage() {
               </thead>
               <tbody>
                 {rows.map((p) => (
-                  <tr key={p.id} className={`border-b border-slate-800/50 ${p.isExhibited ? 'bg-green-500/5' : ''}`}>
+                  <tr key={p.id} className={`border-b border-slate-800/50 ${p.isExhibited ? 'bg-green-500/5' : p.notExhibitable ? 'bg-amber-500/5' : ''}`}>
                     <td className="px-4 py-2.5 text-slate-300 font-mono text-xs">{p.code}</td>
                     <td className="px-4 py-2.5 text-slate-200">{p.name}</td>
                     <td className="px-4 py-2.5">
-                      {p.isExhibited
-                        ? <span className="text-green-400">Exhibido</span>
-                        : <span className="text-slate-500">No exhibido</span>}
+                      {p.isExhibited ? (
+                        <span className="text-green-400">Exhibido</span>
+                      ) : p.notExhibitable ? (
+                        <span
+                          className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                          title={p.notExhibitableBy ? `Marcado por ${p.notExhibitableBy.name}` : 'No exhibible'}
+                        >
+                          <Ban size={11} /> No exhibible
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">No exhibido</span>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-center whitespace-nowrap">
                       <span className={p.isExhibited ? 'text-green-400 font-medium' : 'text-slate-500'}>{p.exhibitedQuantity}</span>
@@ -216,11 +275,34 @@ export default function ExhibitionPage() {
                           </button>
                         </>
                       ) : (
-                        <button onClick={() => setPlaceTarget(p)} className="px-3 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
-                          <Plus size={14} /> Exhibir
-                        </button>
+                        <>
+                          <button onClick={() => setPlaceTarget(p)} className="px-2.5 py-1.5 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-xs inline-flex items-center gap-1">
+                            <Plus size={13} /> Exhibir
+                          </button>
+                          {p.notExhibitable ? (
+                            <button
+                              type="button"
+                              disabled={togglingId === p.id}
+                              onClick={() => toggleNotExhibitable(p.id, false)}
+                              title="Volver a habilitar para exhibición"
+                              className="ml-1.5 px-2.5 py-1.5 rounded-lg text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <RotateCcw size={12} /> Habilitar
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={togglingId === p.id}
+                              onClick={() => toggleNotExhibitable(p.id, true)}
+                              title="Marcar como no exhibible (1 clic)"
+                              className="ml-1.5 px-2.5 py-1.5 rounded-lg text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                              <Ban size={12} /> No exhibible
+                            </button>
+                          )}
+                        </>
                       )}
-                      <button onClick={() => setHistoryTarget(p)} title="Historial" className="ml-2 p-1.5 rounded-lg text-slate-400 hover:bg-slate-800">
+                      <button onClick={() => setHistoryTarget(p)} title="Historial" className="ml-1.5 p-1.5 rounded-lg text-slate-400 hover:bg-slate-800">
                         <History size={14} />
                       </button>
                     </td>
@@ -233,14 +315,14 @@ export default function ExhibitionPage() {
           {/* Mobile: tarjetas */}
           <div className="md:hidden space-y-2">
             {rows.map((p) => (
-              <div key={p.id} className={`bg-slate-900 border rounded-xl p-3 ${p.isExhibited ? 'border-green-500/30' : 'border-slate-800'}`}>
+              <div key={p.id} className={`bg-slate-900 border rounded-xl p-3 ${p.isExhibited ? 'border-green-500/30' : p.notExhibitable ? 'border-amber-500/30' : 'border-slate-800'}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-slate-200 font-medium leading-tight">{p.name}</p>
                     <p className="text-xs text-slate-500 font-mono mt-0.5">{p.code}</p>
                   </div>
-                  <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full ${p.isExhibited ? 'bg-green-500/15 text-green-400' : 'bg-slate-800 text-slate-500'}`}>
-                    {p.isExhibited ? `Exhibido · ${p.exhibitedQuantity} u.` : 'No exhibido'}
+                  <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full ${p.isExhibited ? 'bg-green-500/15 text-green-400' : p.notExhibitable ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-500'}`}>
+                    {p.isExhibited ? `Exhibido · ${p.exhibitedQuantity} u.` : p.notExhibitable ? 'No exhibible' : 'No exhibido'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 mt-2">
@@ -260,9 +342,30 @@ export default function ExhibitionPage() {
                       </button>
                     </>
                   ) : (
-                    <button onClick={() => setPlaceTarget(p)} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
-                      <Plus size={16} /> Exhibir
-                    </button>
+                    <>
+                      <button onClick={() => setPlaceTarget(p)} className="flex-1 px-3 py-2 rounded-lg text-green-400 bg-green-500/10 hover:bg-green-500/20 text-sm inline-flex items-center justify-center gap-1">
+                        <Plus size={16} /> Exhibir
+                      </button>
+                      {p.notExhibitable ? (
+                        <button
+                          type="button"
+                          disabled={togglingId === p.id}
+                          onClick={() => toggleNotExhibitable(p.id, false)}
+                          className="flex-1 px-3 py-2 rounded-lg text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-sm inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          <RotateCcw size={15} /> Habilitar
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={togglingId === p.id}
+                          onClick={() => toggleNotExhibitable(p.id, true)}
+                          className="flex-1 px-3 py-2 rounded-lg text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-sm inline-flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          <Ban size={15} /> No exhibible
+                        </button>
+                      )}
+                    </>
                   )}
                   <button onClick={() => setHistoryTarget(p)} title="Historial" className="px-3 py-2 rounded-lg text-slate-400 bg-slate-800 hover:bg-slate-700">
                     <History size={16} />

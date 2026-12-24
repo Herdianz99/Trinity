@@ -173,4 +173,60 @@ test('filtra por exhibicion y tipo sin alterar summary global', () => {
   assert.strictEqual(out.items[0].code, 'A1');
 });
 
+test('excluye notExhibitable de sinExhibir y soporta filtro not_exhibitable', () => {
+  const products = new Map<string, ArrivalProductInput>([
+    [
+      'p1',
+      {
+        id: 'p1', code: 'A1', name: 'PENDIENTE', createdAt: new Date('2026-01-01T00:00:00Z'),
+        priceDetal: 10, isExhibited: false, exhibitedQuantity: 0, notExhibitable: false,
+        categoryId: 'c1', categoryName: 'CAT', brandName: null, currentStock: 5,
+      },
+    ],
+    [
+      'p2',
+      {
+        id: 'p2', code: 'A2', name: 'PESADO', createdAt: new Date('2026-01-01T00:00:00Z'),
+        priceDetal: 50, isExhibited: false, exhibitedQuantity: 0, notExhibitable: true,
+        categoryId: 'c1', categoryName: 'CAT', brandName: null, currentStock: 10,
+      },
+    ],
+    [
+      'p3',
+      {
+        id: 'p3', code: 'A3', name: 'EXHIBIDO', createdAt: new Date('2026-01-01T00:00:00Z'),
+        priceDetal: 20, isExhibited: true, exhibitedQuantity: 1, notExhibitable: false,
+        categoryId: 'c1', categoryName: 'CAT', brandName: null, currentStock: 8,
+      },
+    ],
+  ]);
+
+  const movements: ArrivalMovementInput[] = [
+    { productId: 'p1', quantity: 5, stockAfter: 5, createdAt: new Date('2026-12-10T12:00:00Z') },
+    { productId: 'p2', quantity: 10, stockAfter: 10, createdAt: new Date('2026-12-10T12:00:00Z') },
+    { productId: 'p3', quantity: 8, stockAfter: 8, createdAt: new Date('2026-12-10T12:00:00Z') },
+  ];
+
+  const onlyPending = aggregateRecentArrivals({
+    movements,
+    products,
+    priorPurchaseProductIds: new Set(['p1', 'p2', 'p3']),
+    periodStart,
+    filter: { exhibited: 'false' },
+  });
+  assert.strictEqual(onlyPending.summary.exhibidos, 1);
+  assert.strictEqual(onlyPending.summary.sinExhibir, 1);
+  assert.strictEqual(onlyPending.summary.noExhibibles, 1);
+  assert.deepStrictEqual(onlyPending.items.map((x) => x.code), ['A1']);
+
+  const onlyNotExh = aggregateRecentArrivals({
+    movements,
+    products,
+    priorPurchaseProductIds: new Set(['p1', 'p2', 'p3']),
+    periodStart,
+    filter: { exhibited: 'not_exhibitable' },
+  });
+  assert.deepStrictEqual(onlyNotExh.items.map((x) => x.code), ['A2']);
+});
+
 console.log(`ALL ${passed} RECENT ARRIVALS CHECKS PASSED`);

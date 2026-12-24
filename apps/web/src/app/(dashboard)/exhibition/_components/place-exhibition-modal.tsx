@@ -15,7 +15,7 @@ export interface PlaceTargetProduct {
 
 export interface ExhibitionHistoryEntry {
   id: string;
-  action: 'PLACED' | 'REMOVED';
+  action: 'PLACED' | 'REMOVED' | 'MARKED_NOT_EXHIBITABLE' | 'UNMARKED_NOT_EXHIBITABLE';
   quantity: number;
   isAutomatic: boolean;
   location: string | null;
@@ -261,10 +261,27 @@ export function ExhibitionHistoryModal({
                 key={e.id}
                 className="flex justify-between gap-3 border-b border-slate-800/50 pb-2 last:border-b-0"
               >
-                <span className={e.action === 'PLACED' ? 'text-green-400' : 'text-red-400'}>
-                  {e.action === 'PLACED' ? 'Puesto' : 'Retirado'} {e.quantity} u.
+                <span
+                  className={
+                    e.action === 'PLACED'
+                      ? 'text-green-400'
+                      : e.action === 'REMOVED'
+                        ? 'text-red-400'
+                        : e.action === 'MARKED_NOT_EXHIBITABLE'
+                          ? 'text-amber-400'
+                          : 'text-sky-400'
+                  }
+                >
+                  {e.action === 'PLACED'
+                    ? `Puesto ${e.quantity} u.`
+                    : e.action === 'REMOVED'
+                      ? `Retirado ${e.quantity} u.`
+                      : e.action === 'MARKED_NOT_EXHIBITABLE'
+                        ? 'Marcado como no exhibible'
+                        : 'Habilitado para exhibir'}
                   {e.location ? ` · ${e.location}` : ''}
                   {e.reason ? ` · ${REASON_LABEL[e.reason] ?? e.reason}` : ''}
+                  {e.note ? ` · ${e.note}` : ''}
                   {e.isAutomatic && (
                     <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/25">
                       Auto · existencia

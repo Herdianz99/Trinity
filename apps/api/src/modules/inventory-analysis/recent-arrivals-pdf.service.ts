@@ -65,6 +65,7 @@ export class RecentArrivalsPdfService {
     }
     if (filter.exhibited === 'true') parts.push('Solo exhibidos');
     else if (filter.exhibited === 'false') parts.push('Solo sin exhibir');
+    else if (filter.exhibited === 'not_exhibitable') parts.push('Solo no exhibibles');
     if (categoryName) parts.push(`Categoria: ${categoryName}`);
     if (filter.search?.trim()) parts.push(`Busqueda: "${filter.search.trim()}"`);
     return parts.length ? parts.join('  |  ') : 'Todos los articulos ingresados';
@@ -120,8 +121,8 @@ export class RecentArrivalsPdfService {
     const s = args.summary;
     const barY = 96;
     doc.save().roundedRect(left, barY, usableW, 22, 4).fill('#f1f5f9').restore();
-    doc.fontSize(8).font('Helvetica-Bold').fillColor('#0f172a').text(
-      `Total: ${s.total}    |    Nuevos: ${s.nuevos}    |    Volvieron a haber: ${s.volvieron}    |    Reposicion: ${s.reposiciones}    |    Exhibidos: ${s.exhibidos}    |    Sin exhibir: ${s.sinExhibir}`,
+    doc.fontSize(7.6).font('Helvetica-Bold').fillColor('#0f172a').text(
+      `Total: ${s.total}   |   Nuevos: ${s.nuevos}   |   Volvieron: ${s.volvieron}   |   Reposic.: ${s.reposiciones}   |   Exhib.: ${s.exhibidos}   |   Sin exhib.: ${s.sinExhibir}${s.noExhibibles > 0 ? `   |   No exh.: ${s.noExhibibles}` : ''}`,
       left + 8,
       barY + 7,
       { width: usableW - 16, align: 'center' },
@@ -161,7 +162,7 @@ export class RecentArrivalsPdfService {
           y = drawTableHeader(36);
         }
 
-        const catNotExh = list.filter((x) => !x.isExhibited).length;
+        const catNotExh = list.filter((x) => !x.isExhibited && !x.notExhibitable).length;
         doc.save().rect(left, y, usableW, 15).fill('#e2e8f0').restore();
         doc.fontSize(8).font('Helvetica-Bold').fillColor('#0f172a')
           .text(
@@ -215,6 +216,9 @@ export class RecentArrivalsPdfService {
           if (it.isExhibited) {
             doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#059669')
               .text('Si', cols[6].x + 2, textY, { width: cols[6].w - 4, align: 'center', lineBreak: false });
+          } else if (it.notExhibitable) {
+            doc.fontSize(6.8).font('Helvetica-Bold').fillColor('#b45309')
+              .text('NO EXH.', cols[6].x + 2, textY + 0.5, { width: cols[6].w - 4, align: 'center', lineBreak: false });
           } else {
             doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#dc2626')
               .text('NO', cols[6].x + 2, textY, { width: cols[6].w - 4, align: 'center', lineBreak: false });

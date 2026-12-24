@@ -20,10 +20,10 @@ export class QueryProductsDto {
 
   // String, NO boolean: con enableImplicitConversion un campo boolean convierte el
   // string "false" a `true` (Boolean("false") es truthy), rompiendo el filtro. Se
-  // interpreta como string en el service ('true' | 'false').
+  // interpreta como string en el service ('true' | 'false' | 'not_exhibitable').
   @IsOptional()
   @IsString()
-  @IsIn(['true', 'false'])
+  @IsIn(['true', 'false', 'not_exhibitable'])
   exhibited?: string;
 
   @IsOptional()

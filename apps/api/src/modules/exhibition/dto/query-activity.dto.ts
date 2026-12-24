@@ -10,8 +10,8 @@ export class QueryActivityDto {
   to?: string;
 
   @IsOptional()
-  @IsIn(['PLACED', 'REMOVED'])
-  action?: 'PLACED' | 'REMOVED';
+  @IsIn(['PLACED', 'REMOVED', 'MARKED_NOT_EXHIBITABLE', 'UNMARKED_NOT_EXHIBITABLE'])
+  action?: 'PLACED' | 'REMOVED' | 'MARKED_NOT_EXHIBITABLE' | 'UNMARKED_NOT_EXHIBITABLE';
 
   @IsOptional()
   @IsString()

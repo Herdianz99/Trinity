@@ -3,8 +3,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   PackagePlus, FileDown, Loader2, Search, Sparkles, RotateCcw,
-  Package, Eye, EyeOff, RefreshCw, Calendar,
+  Package, Eye, EyeOff, RefreshCw, Calendar, Plus, Ban,
 } from 'lucide-react';
+import {
+  PlaceExhibitionModal,
+  type PlaceTargetProduct,
+} from '../../exhibition/_components/place-exhibition-modal';
 
 type ArrivalType = 'NEW' | 'RESTOCKED_OUT' | 'RESTOCK';
 
@@ -22,6 +26,7 @@ interface ArrivalItem {
   priceDetal: number;
   isExhibited: boolean;
   exhibitedQuantity: number;
+  notExhibitable: boolean;
 }
 
 interface Summary {
@@ -31,6 +36,7 @@ interface Summary {
   reposiciones: number;
   exhibidos: number;
   sinExhibir: number;
+  noExhibibles: number;
 }
 
 interface ArrivalsResponse {
@@ -87,7 +93,7 @@ export default function RecentArrivalsPage() {
   const [toDate, setToDate] = useState(() => toLocalYmd(new Date()));
 
   const [typeFilter, setTypeFilter] = useState<'ALL' | ArrivalType>('ALL');
-  const [exhibitedFilter, setExhibitedFilter] = useState<'all' | 'true' | 'false'>('all');
+  const [exhibitedFilter, setExhibitedFilter] = useState<'all' | 'true' | 'false' | 'not_exhibitable'>('all');
   const [categoryFilter, setCategoryFilter] = useState('');
   const [search, setSearch] = useState('');
 
@@ -95,9 +101,40 @@ export default function RecentArrivalsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
+  // Permiso 'exhibicion' (o ADMIN): solo habilita botones de exhibir / no exhibible a personal autorizado
+  const [canManageExhibition, setCanManageExhibition] = useState(false);
+  const [placeTarget, setPlaceTarget] = useState<PlaceTargetProduct | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: 'success' | 'error';
+    text: string;
+    undo?: { productId: string; prevNotExhibitable: boolean };
+  } | null>(null);
+
   useEffect(() => {
     document.title = 'Recién llegados | Trinity ERP';
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/proxy/auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((user) => {
+        if (cancelled || !user) return;
+        const perms: string[] = Array.isArray(user.permissions) ? user.permissions : [];
+        setCanManageExhibition(perms.includes('*') || perms.includes('exhibicion'));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), toast.undo ? 5500 : 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   function applyPreset(p: 'today' | '7d' | '15d' | '30d') {
     setPreset(p);
@@ -109,8 +146,8 @@ export default function RecentArrivalsPage() {
     else setFromDate(daysAgoYmd(29));
   }
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams({ from: fromDate, to: toDate });
@@ -121,13 +158,38 @@ export default function RecentArrivalsPage() {
     } catch (err: any) {
       setError(err.message || 'Error al cargar datos');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [fromDate, toDate]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  async function toggleNotExhibitable(productId: string, nextValue: boolean, isUndo = false) {
+    setTogglingId(productId);
+    try {
+      const res = await fetch('/api/proxy/exhibition/not-exhibitable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId, notExhibitable: nextValue }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.message || 'Error al actualizar estado');
+      }
+      await loadData(true);
+      setToast({
+        type: 'success',
+        text: nextValue ? 'Artículo marcado como no exhibible' : 'Artículo habilitado para exhibir',
+        undo: isUndo ? undefined : { productId, prevNotExhibitable: !nextValue },
+      });
+    } catch (err: any) {
+      setToast({ type: 'error', text: err?.message || 'Error al actualizar estado' });
+    } finally {
+      setTogglingId(null);
+    }
+  }
 
   // Filtrado instantáneo en cliente (los mismos filtros se pasan al endpoint del PDF)
   const filteredItems = useMemo(() => {
@@ -136,7 +198,8 @@ export default function RecentArrivalsPage() {
     return data.items.filter((it) => {
       if (typeFilter !== 'ALL' && it.arrivalType !== typeFilter) return false;
       if (exhibitedFilter === 'true' && !it.isExhibited) return false;
-      if (exhibitedFilter === 'false' && it.isExhibited) return false;
+      if (exhibitedFilter === 'false' && (it.isExhibited || it.notExhibitable)) return false;
+      if (exhibitedFilter === 'not_exhibitable' && !it.notExhibitable) return false;
       if (categoryFilter && it.categoryId !== categoryFilter) return false;
       if (q) {
         const hay = `${it.code} ${it.name} ${it.categoryName} ${it.brandName || ''}`.toLowerCase();
@@ -155,7 +218,15 @@ export default function RecentArrivalsPage() {
     window.open(`/api/proxy/inventory-analysis/recent-arrivals/pdf?${params}`, '_blank');
   }
 
-  const s = data?.summary ?? { total: 0, nuevos: 0, volvieron: 0, reposiciones: 0, exhibidos: 0, sinExhibir: 0 };
+  const s = data?.summary ?? {
+    total: 0,
+    nuevos: 0,
+    volvieron: 0,
+    reposiciones: 0,
+    exhibidos: 0,
+    sinExhibir: 0,
+    noExhibibles: 0,
+  };
 
   return (
     <div className="space-y-5">
@@ -177,7 +248,7 @@ export default function RecentArrivalsPage() {
 
         <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={loadData}
+            onClick={() => loadData()}
             disabled={loading}
             className="p-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700/60 transition-colors"
             title="Actualizar"
@@ -271,12 +342,13 @@ export default function RecentArrivalsPage() {
 
           <select
             value={exhibitedFilter}
-            onChange={(e) => setExhibitedFilter(e.target.value as 'all' | 'true' | 'false')}
+            onChange={(e) => setExhibitedFilter(e.target.value as 'all' | 'true' | 'false' | 'not_exhibitable')}
             className="bg-slate-900/80 border border-slate-600/50 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500/50"
           >
             <option value="all">Exhibición: Todos</option>
             <option value="false">Solo Sin exhibir</option>
             <option value="true">Solo Exhibidos</option>
+            <option value="not_exhibitable">Solo No exhibibles</option>
           </select>
 
           <select
@@ -397,9 +469,48 @@ export default function RecentArrivalsPage() {
             <span>Sin exhibir</span>
             <EyeOff size={14} />
           </div>
-          <p className="text-2xl font-bold text-rose-300 tabular-nums mt-1">{s.sinExhibir.toLocaleString()}</p>
+          <div className="flex items-baseline justify-between gap-2 mt-1">
+            <p className="text-2xl font-bold text-rose-300 tabular-nums">{s.sinExhibir.toLocaleString()}</p>
+            {s.noExhibibles > 0 && (
+              <span
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExhibitedFilter(exhibitedFilter === 'not_exhibitable' ? 'all' : 'not_exhibitable');
+                }}
+                title="Filtrar no exhibibles"
+                className={`text-[10px] px-1.5 py-0.5 rounded-full border cursor-pointer ${
+                  exhibitedFilter === 'not_exhibitable'
+                    ? 'bg-amber-500/25 text-amber-200 border-amber-400/60'
+                    : 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20'
+                }`}
+              >
+                {s.noExhibibles} no exh.
+              </span>
+            )}
+          </div>
         </button>
       </div>
+
+      {toast && (
+        <div
+          className={`px-4 py-2 rounded-lg text-sm border flex items-center justify-between gap-3 ${
+            toast.type === 'success'
+              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+              : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+          }`}
+        >
+          <span>{toast.text}</span>
+          {toast.undo && (
+            <button
+              type="button"
+              onClick={() => toggleNotExhibitable(toast.undo!.productId, toast.undo!.prevNotExhibitable, true)}
+              className="shrink-0 px-2.5 py-1 rounded-md bg-slate-900/70 hover:bg-slate-900 text-slate-200 text-xs font-medium inline-flex items-center gap-1"
+            >
+              <RotateCcw size={12} /> Deshacer
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Tabla */}
       <div className="bg-slate-800/60 border border-slate-700/50 rounded-xl overflow-hidden">
@@ -444,6 +555,9 @@ export default function RecentArrivalsPage() {
                   <th className="text-right px-3 py-3 text-xs font-semibold text-slate-400 uppercase">Stock</th>
                   <th className="text-right px-4 py-3 text-xs font-semibold text-slate-400 uppercase whitespace-nowrap">Precio Detal $</th>
                   <th className="text-center px-4 py-3 text-xs font-semibold text-slate-400 uppercase">Exhibido</th>
+                  {canManageExhibition && (
+                    <th className="text-center px-4 py-3 text-xs font-semibold text-slate-400 uppercase">Acción</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-700/30">
@@ -476,12 +590,65 @@ export default function RecentArrivalsPage() {
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                             Sí
                           </span>
+                        ) : it.notExhibitable ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                            <Ban size={10} /> No exh.
+                          </span>
                         ) : (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30">
                             No
                           </span>
                         )}
                       </td>
+                      {canManageExhibition && (
+                        <td className="px-4 py-2.5 text-center whitespace-nowrap">
+                          {it.isExhibited ? (
+                            <span className="text-[11px] text-slate-500">—</span>
+                          ) : (
+                            <div className="inline-flex items-center gap-1.5">
+                              {it.currentStock > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPlaceTarget({
+                                      id: it.productId,
+                                      code: it.code,
+                                      name: it.name,
+                                      totalStock: it.currentStock,
+                                      isExhibited: false,
+                                      exhibitedQuantity: 0,
+                                    })
+                                  }
+                                  className="px-2.5 py-1 rounded-lg text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-xs font-medium inline-flex items-center gap-1"
+                                >
+                                  <Plus size={12} /> Exhibir
+                                </button>
+                              )}
+                              {it.notExhibitable ? (
+                                <button
+                                  type="button"
+                                  disabled={togglingId === it.productId}
+                                  onClick={() => toggleNotExhibitable(it.productId, false)}
+                                  title="Volver a habilitar para exhibición"
+                                  className="px-2 py-1 rounded-lg text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-xs font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  <RotateCcw size={11} /> Habilitar
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={togglingId === it.productId}
+                                  onClick={() => toggleNotExhibitable(it.productId, true)}
+                                  title="Marcar como no exhibible (1 clic)"
+                                  className="px-2 py-1 rounded-lg text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-xs font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                  <Ban size={11} /> No exhibible
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -490,6 +657,18 @@ export default function RecentArrivalsPage() {
           </div>
         )}
       </div>
+
+      {canManageExhibition && (
+        <PlaceExhibitionModal
+          target={placeTarget}
+          onClose={() => setPlaceTarget(null)}
+          onSuccess={async (qty) => {
+            await loadData(true);
+            setToast({ type: 'success', text: `${qty} u. puesta(s) en exhibición` });
+          }}
+          onError={(msg) => setToast({ type: 'error', text: msg })}
+        />
+      )}
     </div>
   );
 }

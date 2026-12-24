@@ -18,6 +18,7 @@ export interface ArrivalProductInput {
   priceDetal: number;
   isExhibited: boolean;
   exhibitedQuantity: number;
+  notExhibitable?: boolean;
   categoryId: string | null;
   categoryName: string;
   brandName: string | null;
@@ -38,6 +39,7 @@ export interface RecentArrivalItem {
   priceDetal: number;
   isExhibited: boolean;
   exhibitedQuantity: number;
+  notExhibitable: boolean;
 }
 
 export interface RecentArrivalsSummary {
@@ -47,11 +49,12 @@ export interface RecentArrivalsSummary {
   reposiciones: number;
   exhibidos: number;
   sinExhibir: number;
+  noExhibibles: number;
 }
 
 export interface RecentArrivalsFilter {
   type?: 'ALL' | ArrivalType;
-  exhibited?: 'all' | 'true' | 'false';
+  exhibited?: 'all' | 'true' | 'false' | 'not_exhibitable';
   categoryId?: string;
   search?: string;
 }
@@ -152,6 +155,7 @@ export function aggregateRecentArrivals(args: {
       priceDetal: round2(p.priceDetal),
       isExhibited: p.isExhibited,
       exhibitedQuantity: p.exhibitedQuantity,
+      notExhibitable: Boolean(p.notExhibitable && !p.isExhibited),
     });
 
     const catKey = p.categoryId || '__none__';
@@ -165,11 +169,13 @@ export function aggregateRecentArrivals(args: {
     let volvieron = 0;
     let reposiciones = 0;
     let exhibidos = 0;
+    let noExhibibles = 0;
     for (const it of list) {
       if (it.arrivalType === 'NEW') nuevos++;
       else if (it.arrivalType === 'RESTOCKED_OUT') volvieron++;
       else reposiciones++;
       if (it.isExhibited) exhibidos++;
+      else if (it.notExhibitable) noExhibibles++;
     }
     return {
       total: list.length,
@@ -177,7 +183,8 @@ export function aggregateRecentArrivals(args: {
       volvieron,
       reposiciones,
       exhibidos,
-      sinExhibir: list.length - exhibidos,
+      sinExhibir: list.length - exhibidos - noExhibibles,
+      noExhibibles,
     };
   };
 
@@ -189,7 +196,8 @@ export function aggregateRecentArrivals(args: {
   let items = allItems.filter((it) => {
     if (f.type && f.type !== 'ALL' && it.arrivalType !== f.type) return false;
     if (f.exhibited === 'true' && !it.isExhibited) return false;
-    if (f.exhibited === 'false' && it.isExhibited) return false;
+    if (f.exhibited === 'false' && (it.isExhibited || it.notExhibitable)) return false;
+    if (f.exhibited === 'not_exhibitable' && !it.notExhibitable) return false;
     if (f.categoryId && it.categoryId !== f.categoryId) return false;
     if (q) {
       const hay = `${it.code} ${it.name} ${it.categoryName} ${it.brandName || ''}`.toLowerCase();

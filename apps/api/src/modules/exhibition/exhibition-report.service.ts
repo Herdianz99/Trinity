@@ -7,6 +7,63 @@ import type {
   PendingSalesWindow,
   PendingSortMode,
 } from './exhibition-pending.rules';
+import type {
+  ExhibitionImpactItem,
+  ExhibitionImpactOutcome,
+  ExhibitionImpactSummary,
+} from './exhibition-impact.rules';
+
+export interface NotExhibitableReportItem {
+  id: string;
+  code: string;
+  name: string;
+  supplierRef: string | null;
+  warehouseLocation: string | null;
+  priceDetal: number;
+  totalStock: number;
+  categoryName: string | null;
+  brandName: string | null;
+  notExhibitableAt: string | null;
+  notExhibitableByName: string | null;
+}
+
+export interface NotExhibitableUserStat {
+  userId: string;
+  userName: string;
+  count: number;
+  inStockCount: number;
+}
+
+const IMPACT_OUTCOME_LABEL: Record<ExhibitionImpactOutcome, string> = {
+  SOLD_OUT: 'Se agotó',
+  TOOK_OFF: 'Despegó',
+  SOLD: 'Vendió',
+  NO_SALES: 'Sin ventas',
+};
+
+const IMPACT_COLS = [
+  { label: 'Código', x: 40, width: 48 },
+  { label: 'Artículo', x: 90, width: 148 },
+  { label: 'Exhibido', x: 240, width: 52 },
+  { label: 'Días ant.', x: 294, width: 34 },
+  { label: 'V. ant.', x: 330, width: 32 },
+  { label: 'Días exh.', x: 364, width: 34 },
+  { label: 'V. desp.', x: 400, width: 34 },
+  { label: 'USD desp.', x: 436, width: 48 },
+  { label: 'Stock', x: 486, width: 32 },
+  { label: 'Resultado', x: 520, width: 52 },
+] as const;
+
+const NOT_EXH_COLS = [
+  { label: 'Código', x: 40, width: 52 },
+  { label: 'Artículo', x: 94, width: 162 },
+  { label: 'Categoría', x: 258, width: 76 },
+  { label: 'Ubicación', x: 336, width: 56 },
+  { label: 'Stock', x: 394, width: 34 },
+  { label: 'Precio $', x: 430, width: 44 },
+  { label: 'Marcado por', x: 476, width: 52 },
+  { label: 'Fecha', x: 530, width: 42 },
+] as const;
 
 const SALES_WINDOW_LABEL: Record<PendingSalesWindow, string> = {
   since_purchase: 'Desde últ. compra',
@@ -46,7 +103,7 @@ export interface PendingReportMeta {
 
 type ActivityRow = {
   createdAt: Date;
-  action: 'PLACED' | 'REMOVED';
+  action: 'PLACED' | 'REMOVED' | 'MARKED_NOT_EXHIBITABLE' | 'UNMARKED_NOT_EXHIBITABLE';
   quantity: number;
   isAutomatic: boolean;
   location: string | null;
@@ -57,7 +114,12 @@ type ActivityRow = {
 
 type ActivityQuery = { from?: string; to?: string; action?: string };
 
-const ACTION_LABEL: Record<string, string> = { PLACED: 'Puesto', REMOVED: 'Retirado' };
+const ACTION_LABEL: Record<string, string> = {
+  PLACED: 'Puesto',
+  REMOVED: 'Retirado',
+  MARKED_NOT_EXHIBITABLE: 'No exhibible',
+  UNMARKED_NOT_EXHIBITABLE: 'Habilitado',
+};
 const REASON_LABEL: Record<string, string> = {
   SOLD: 'Vendido',
   DAMAGED: 'Dañado',
@@ -368,6 +430,344 @@ export class ExhibitionReportService {
     if (items.length === 0) {
       doc.fontSize(9).font('Helvetica').fillColor('#64748b')
         .text('No hay artículos pendientes por exhibir con los filtros seleccionados.', 40, y + 6, { width: RIGHT - 40 });
+      doc.fillColor('#000');
+    }
+
+    const range = doc.bufferedPageRange();
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(range.start + i);
+      const oldBottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      doc.fontSize(8).font('Helvetica').fillColor('#64748b')
+        .text(`Página ${i + 1} de ${range.count}`, 40, doc.page.height - 28, { align: 'center', width: doc.page.width - 80 });
+      doc.fillColor('#000');
+      doc.page.margins.bottom = oldBottom;
+    }
+
+    doc.end();
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+  }
+
+  // ==================== IMPACTO EN VENTAS POST-EXHIBICION ====================
+
+  buildImpactXlsx(items: ExhibitionImpactItem[]): Buffer {
+    const data = items.map((it) => ({
+      'Código': it.code,
+      'Ref. proveedor': it.supplierRef ?? '',
+      'Artículo': it.name,
+      'Categoría': it.categoryName ?? '',
+      'Marca': it.brandName ?? '',
+      'Exhibido el': this.fmtYmdShort(it.placedYmd),
+      'Exhibido por': it.placedByName ?? '',
+      'Ubicación vitrina': it.exhibitionLocation ?? '',
+      'Últ. compra previa': this.fmtYmdShort(it.lastPurchaseBeforeYmd),
+      'Días guardado antes': it.daysBeforeExhibition ?? '',
+      'Unid. vendidas antes': it.unitsSoldBefore,
+      'Días exhibido': it.daysAfterExhibition,
+      'Unid. vendidas después': it.unitsSoldAfter,
+      'Ventas USD después': it.salesUsdAfter,
+      'Stock actual': it.currentStock,
+      'Precio Detal USD': it.priceDetal,
+      'Resultado': IMPACT_OUTCOME_LABEL[it.outcome] ?? it.outcome,
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws['!cols'] = [
+      { wch: 12 }, { wch: 15 }, { wch: 38 }, { wch: 20 }, { wch: 16 },
+      { wch: 12 }, { wch: 20 }, { wch: 18 }, { wch: 16 }, { wch: 16 },
+      { wch: 16 }, { wch: 13 }, { wch: 18 }, { wch: 16 }, { wch: 12 },
+      { wch: 15 }, { wch: 13 },
+    ];
+    if (data.length) ws['!autofilter'] = { ref: `A1:Q${data.length + 1}` };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Impacto exhibición');
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  private drawImpactHeaderRow(doc: any, y: number): number {
+    doc.rect(40, y - 2, RIGHT - 40, 15).fill('#0f172a');
+    doc.fontSize(7.3).font('Helvetica-Bold').fillColor('#ffffff');
+    for (let i = 0; i < IMPACT_COLS.length; i++) {
+      const c = IMPACT_COLS[i];
+      const align = i >= 3 && i <= 8 ? 'right' : i === 9 ? 'center' : 'left';
+      doc.text(c.label, c.x + 1, y + 1.5, { width: c.width - 2, align, lineBreak: false });
+    }
+    doc.fillColor('#000');
+    return y + 17;
+  }
+
+  async buildImpactPdf(
+    items: ExhibitionImpactItem[],
+    meta: {
+      from: string;
+      to: string;
+      summary: ExhibitionImpactSummary;
+      zeroSalesBeforeOnly?: boolean;
+      minDaysBefore?: number;
+      outcome?: string;
+      placedByName?: string;
+      search?: string;
+    },
+  ): Promise<Buffer> {
+    const config = await this.prisma.companyConfig.findFirst();
+    const company = config?.companyName || 'Trinity ERP';
+
+    const doc = new PDFDocument({
+      size: 'LETTER',
+      layout: 'portrait',
+      margins: { top: 40, bottom: 40, left: 40, right: 40 },
+      bufferPages: true,
+    });
+
+    doc.fontSize(15).font('Helvetica-Bold').fillColor('#000').text(company, 40, 40);
+    doc.fontSize(12).font('Helvetica-Bold').text('Impacto en Ventas Post-Exhibición', 40, 58);
+
+    const filtros: string[] = [`Exhibidos del ${this.fmtYmdShort(meta.from)} al ${this.fmtYmdShort(meta.to)}`];
+    if (meta.zeroSalesBeforeOnly) filtros.push('Solo 0 ventas antes');
+    if (meta.minDaysBefore && meta.minDaysBefore > 0) filtros.push(`+${meta.minDaysBefore}d guardados`);
+    if (meta.outcome && meta.outcome !== 'ALL') filtros.push(`Resultado: ${meta.outcome}`);
+    if (meta.placedByName) filtros.push(`Exhibidor: ${meta.placedByName}`);
+    if (meta.search) filtros.push(`Búsqueda: "${meta.search}"`);
+
+    doc.fontSize(8.5).font('Helvetica').fillColor('#334155');
+    doc.text(filtros.join('   |   '), 40, 76, { width: RIGHT - 40 });
+
+    const s = meta.summary;
+    doc.text(
+      `Artículos: ${s.total}   |   Reactivados (0→vendió): ${s.zeroBeforeReactivated}/${s.zeroBeforeTotal} (${s.reactivationRatePct}%)   |   Unid. desp.: ${s.totalUnitsSoldAfter}   |   Ventas desp.: $${s.totalSalesUsdAfter.toFixed(2)}`,
+      40,
+      92,
+      { width: RIGHT - 40 },
+    );
+    doc.text(
+      `Generado: ${new Date().toLocaleString('es-VE', { timeZone: 'America/Caracas' })}`,
+      40,
+      105,
+      { width: RIGHT - 40 },
+    );
+    doc.fillColor('#000');
+    doc.moveTo(40, 118).lineTo(RIGHT, 118).stroke('#94a3b8');
+
+    let y = 125;
+    y = this.drawImpactHeaderRow(doc, y);
+    doc.fontSize(7.2).font('Helvetica');
+
+    for (const it of items) {
+      if (y > doc.page.height - doc.page.margins.bottom - 24) {
+        doc.addPage();
+        y = 40;
+        y = this.drawImpactHeaderRow(doc, y);
+        doc.fontSize(7.2).font('Helvetica');
+      }
+
+      const values = [
+        it.code,
+        it.name,
+        this.fmtYmdShort(it.placedYmd),
+        it.daysBeforeExhibition !== null ? `${it.daysBeforeExhibition}d` : '—',
+        String(it.unitsSoldBefore),
+        `${it.daysAfterExhibition}d`,
+        String(it.unitsSoldAfter),
+        `$${it.salesUsdAfter.toFixed(2)}`,
+        String(it.currentStock),
+        IMPACT_OUTCOME_LABEL[it.outcome] ?? it.outcome,
+      ];
+
+      for (let i = 0; i < IMPACT_COLS.length; i++) {
+        const col = IMPACT_COLS[i];
+        const align = i >= 3 && i <= 8 ? 'right' : i === 9 ? 'center' : 'left';
+        if (i === 9) {
+          if (it.outcome === 'SOLD_OUT') doc.fillColor('#059669');
+          else if (it.outcome === 'TOOK_OFF') doc.fillColor('#0284c7');
+          else if (it.outcome === 'SOLD') doc.fillColor('#4f46e5');
+          else doc.fillColor('#b45309');
+        } else if (i === 6 && it.unitsSoldAfter > 0) {
+          doc.fillColor('#059669');
+        } else {
+          doc.fillColor('#1e293b');
+        }
+        const text = this.fit(doc, values[i], col.width - 3);
+        doc.text(text, col.x + 1, y, { width: col.width - 2, align, lineBreak: false });
+      }
+      doc.fillColor('#000');
+      y += 13;
+    }
+
+    if (items.length === 0) {
+      doc.fontSize(9).font('Helvetica').fillColor('#64748b')
+        .text('No hay artículos exhibidos en el rango seleccionado.', 40, y + 6, { width: RIGHT - 40 });
+      doc.fillColor('#000');
+    }
+
+    const range = doc.bufferedPageRange();
+    for (let i = 0; i < range.count; i++) {
+      doc.switchToPage(range.start + i);
+      const oldBottom = doc.page.margins.bottom;
+      doc.page.margins.bottom = 0;
+      doc.fontSize(8).font('Helvetica').fillColor('#64748b')
+        .text(`Página ${i + 1} de ${range.count}`, 40, doc.page.height - 28, { align: 'center', width: doc.page.width - 80 });
+      doc.fillColor('#000');
+      doc.page.margins.bottom = oldBottom;
+    }
+
+    doc.end();
+    return new Promise((resolve) => {
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+  }
+
+  // ==================== AUDITORIA DE "NO EXHIBIBLES" ====================
+
+  buildNotExhibitableXlsx(items: NotExhibitableReportItem[], byUser: NotExhibitableUserStat[]): Buffer {
+    const data = items.map((it) => ({
+      'Código': it.code,
+      'Ref. proveedor': it.supplierRef ?? '',
+      'Artículo': it.name,
+      'Categoría': it.categoryName ?? '',
+      'Marca': it.brandName ?? '',
+      'Ubicación almacén': it.warehouseLocation ?? '',
+      'Existencia': it.totalStock,
+      'Precio Detal USD': it.priceDetal,
+      'Marcado por': it.notExhibitableByName ?? 'Sin registro',
+      'Fecha marcado': it.notExhibitableAt ? this.fmtDate(new Date(it.notExhibitableAt)) : '—',
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(data);
+    ws['!cols'] = [
+      { wch: 12 }, { wch: 16 }, { wch: 40 }, { wch: 20 }, { wch: 16 },
+      { wch: 18 }, { wch: 11 }, { wch: 15 }, { wch: 22 }, { wch: 18 },
+    ];
+    if (data.length) ws['!autofilter'] = { ref: `A1:J${data.length + 1}` };
+
+    const summaryRows = byUser.map((u) => ({
+      'Exhibidor / Usuario': u.userName,
+      'Artículos marcados': u.count,
+      'Con existencia (>0)': u.inStockCount,
+      'Sin existencia': u.count - u.inStockCount,
+    }));
+    const wsUsers = XLSX.utils.json_to_sheet(summaryRows);
+    wsUsers['!cols'] = [{ wch: 26 }, { wch: 20 }, { wch: 20 }, { wch: 16 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'No exhibibles');
+    XLSX.utils.book_append_sheet(wb, wsUsers, 'Por exhibidor');
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  private drawNotExhibitableHeaderRow(doc: any, y: number): number {
+    doc.rect(40, y - 2, RIGHT - 40, 15).fill('#0f172a');
+    doc.fontSize(7.5).font('Helvetica-Bold').fillColor('#ffffff');
+    for (let i = 0; i < NOT_EXH_COLS.length; i++) {
+      const c = NOT_EXH_COLS[i];
+      const align = i === 4 || i === 5 ? 'right' : 'left';
+      doc.text(c.label, c.x + 1, y + 1.5, { width: c.width - 2, align, lineBreak: false });
+    }
+    doc.fillColor('#000');
+    return y + 17;
+  }
+
+  async buildNotExhibitablePdf(
+    items: NotExhibitableReportItem[],
+    meta: {
+      byUser: NotExhibitableUserStat[];
+      markedByName?: string;
+      inStockOnly?: boolean;
+      search?: string;
+    },
+  ): Promise<Buffer> {
+    const config = await this.prisma.companyConfig.findFirst();
+    const company = config?.companyName || 'Trinity ERP';
+
+    const doc = new PDFDocument({
+      size: 'LETTER',
+      layout: 'portrait',
+      margins: { top: 40, bottom: 40, left: 40, right: 40 },
+      bufferPages: true,
+    });
+
+    doc.fontSize(15).font('Helvetica-Bold').fillColor('#000').text(company, 40, 40);
+    doc.fontSize(12).font('Helvetica-Bold').text('Auditoría de Artículos "No Exhibibles"', 40, 58);
+
+    const filtros: string[] = [];
+    if (meta.markedByName) filtros.push(`Marcado por: ${meta.markedByName}`);
+    if (meta.inStockOnly) filtros.push('Solo con existencia > 0');
+    if (meta.search) filtros.push(`Búsqueda: "${meta.search}"`);
+    if (filtros.length === 0) filtros.push('Todos los artículos marcados como no exhibibles');
+
+    doc.fontSize(8.5).font('Helvetica').fillColor('#334155');
+    doc.text(filtros.join('   |   '), 40, 76, { width: RIGHT - 40 });
+
+    const topUsers = meta.byUser
+      .slice(0, 6)
+      .map((u) => `${u.userName}: ${u.count}`)
+      .join('  ·  ');
+    doc.text(
+      `Total: ${items.length} artículos${topUsers ? `   |   Por usuario: ${topUsers}` : ''}`,
+      40,
+      91,
+      { width: RIGHT - 40 },
+    );
+    doc.text(
+      `Generado: ${new Date().toLocaleString('es-VE', { timeZone: 'America/Caracas' })}`,
+      40,
+      104,
+      { width: RIGHT - 40 },
+    );
+    doc.fillColor('#000');
+    doc.moveTo(40, 117).lineTo(RIGHT, 117).stroke('#94a3b8');
+
+    let y = 124;
+    y = this.drawNotExhibitableHeaderRow(doc, y);
+    doc.fontSize(7.4).font('Helvetica');
+
+    for (const it of items) {
+      if (y > doc.page.height - doc.page.margins.bottom - 24) {
+        doc.addPage();
+        y = 40;
+        y = this.drawNotExhibitableHeaderRow(doc, y);
+        doc.fontSize(7.4).font('Helvetica');
+      }
+
+      const dateStr = it.notExhibitableAt
+        ? new Date(it.notExhibitableAt).toLocaleDateString('es-VE', {
+            timeZone: 'America/Caracas',
+            day: '2-digit',
+            month: '2-digit',
+            year: '2-digit',
+          })
+        : '—';
+
+      const values = [
+        it.code,
+        it.name,
+        it.categoryName || '—',
+        it.warehouseLocation || '—',
+        String(it.totalStock),
+        `$${it.priceDetal.toFixed(2)}`,
+        it.notExhibitableByName || 'Sin reg.',
+        dateStr,
+      ];
+
+      for (let i = 0; i < NOT_EXH_COLS.length; i++) {
+        const col = NOT_EXH_COLS[i];
+        const align = i === 4 || i === 5 ? 'right' : 'left';
+        doc.fillColor(i === 4 && it.totalStock > 0 ? '#059669' : '#1e293b');
+        const text = this.fit(doc, values[i], col.width - 3);
+        doc.text(text, col.x + 1, y, { width: col.width - 2, align, lineBreak: false });
+      }
+      doc.fillColor('#000');
+      y += 13;
+    }
+
+    if (items.length === 0) {
+      doc.fontSize(9).font('Helvetica').fillColor('#64748b')
+        .text('No hay artículos marcados como no exhibibles con los filtros seleccionados.', 40, y + 6, { width: RIGHT - 40 });
       doc.fillColor('#000');
     }
 
