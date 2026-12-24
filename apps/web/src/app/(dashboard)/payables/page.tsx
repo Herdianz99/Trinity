@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
   Receipt,
   Loader2,
@@ -111,8 +111,10 @@ const ADVANCE_STATUS_LABELS: Record<string, string> = {
   CONSUMED: 'Consumido',
 };
 
-export default function PayablesPage() {
+function PayablesPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlFinancial = searchParams.get('financial');
   const [activeTab, setActiveTab] = useState<'cxp' | 'advances'>('cxp');
   const [payables, setPayables] = useState<Payable[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -123,12 +125,26 @@ export default function PayablesPage() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [status, setStatus] = useState('');
-  const [financialFilter, setFinancialFilter] = useState<'all' | 'true' | 'false'>(() => {
-    if (typeof window === 'undefined') return 'all';
-    const q = new URLSearchParams(window.location.search).get('financial');
-    return q === 'true' || q === 'false' ? q : 'all';
-  });
+  const [financialFilter, setFinancialFilter] = useState<'all' | 'true' | 'false'>(
+    urlFinancial === 'true' || urlFinancial === 'false' ? urlFinancial : 'all',
+  );
   const [from, setFrom] = useState('');
+
+  useEffect(() => {
+    const next = urlFinancial === 'true' || urlFinancial === 'false' ? urlFinancial : 'all';
+    setFinancialFilter(next);
+    setPage(1);
+  }, [urlFinancial]);
+
+  function changeFinancialFilter(next: 'all' | 'true' | 'false') {
+    setFinancialFilter(next);
+    setPage(1);
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === 'all') params.delete('financial');
+    else params.set('financial', next);
+    const qs = params.toString();
+    router.replace(qs ? `/payables?${qs}` : '/payables', { scroll: false });
+  }
   const [to, setTo] = useState('');
   const [overdue, setOverdue] = useState(false);
   const [dueSoon, setDueSoon] = useState(false);
@@ -214,14 +230,15 @@ export default function PayablesPage() {
 
   const fetchSummary = useCallback(async () => {
     try {
-      const res = await fetch('/api/proxy/payables/summary');
+      const qs = financialFilter !== 'all' ? `?financial=${financialFilter}` : '';
+      const res = await fetch(`/api/proxy/payables/summary${qs}`);
       if (!res.ok) return;
       const data = await res.json();
       if (data && typeof data.totalPendingUsd === 'number') {
         setSummary(data);
       }
     } catch {}
-  }, []);
+  }, [financialFilter]);
 
   const fetchSuppliers = useCallback(async () => {
     try {
@@ -467,20 +484,47 @@ export default function PayablesPage() {
         </div>
       )}
 
-      {/* Tabs */}
-      <div className="flex gap-1 bg-slate-800/50 border border-slate-700/50 rounded-xl p-1 w-fit">
-        <button
-          onClick={() => setActiveTab('cxp')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'cxp' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
-        >
-          Cuentas por Pagar
-        </button>
-        <button
-          onClick={() => setActiveTab('advances')}
-          className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'advances' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
-        >
-          Anticipos
-        </button>
+      {/* Tabs + Filtro rápido Comerciales / Financieras */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-1 bg-slate-800/50 border border-slate-700/50 rounded-xl p-1 w-fit">
+          <button
+            onClick={() => setActiveTab('cxp')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'cxp' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+          >
+            Cuentas por Pagar
+          </button>
+          <button
+            onClick={() => setActiveTab('advances')}
+            className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeTab === 'advances' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'}`}
+          >
+            Anticipos
+          </button>
+        </div>
+
+        {activeTab === 'cxp' && (
+          <div className="flex items-center gap-1 bg-slate-800/50 border border-slate-700/50 rounded-xl p-1">
+            {([
+              { key: 'all', label: 'Todas' },
+              { key: 'false', label: 'Comerciales' },
+              { key: 'true', label: 'Financieras' },
+            ] as const).map(({ key, label }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => changeFinancialFilter(key)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  financialFilter === key
+                    ? key === 'true'
+                      ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                      : 'bg-slate-700 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {activeTab === 'cxp' && (<>
@@ -562,7 +606,7 @@ export default function PayablesPage() {
             <label className="text-xs text-slate-400 mb-1 block">Tipo proveedor</label>
             <select
               value={financialFilter}
-              onChange={e => { setFinancialFilter(e.target.value as 'all' | 'true' | 'false'); setPage(1); }}
+              onChange={e => changeFinancialFilter(e.target.value as 'all' | 'true' | 'false')}
               className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200"
             >
               <option value="all">Todos</option>
@@ -1097,5 +1141,19 @@ export default function PayablesPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function PayablesPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-20 text-center text-slate-400">
+          <Loader2 className="animate-spin mx-auto" size={28} />
+        </div>
+      }
+    >
+      <PayablesPageContent />
+    </Suspense>
   );
 }

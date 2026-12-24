@@ -44,8 +44,8 @@ export class PayablesController {
   }
 
   @Get('summary')
-  summary() {
-    return this.service.summary();
+  summary(@Query('financial') financial?: string) {
+    return this.service.summary(financial);
   }
 
   // Saldo + vencido de varios proveedores (ids separados por coma). Para el buscador de

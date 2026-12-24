@@ -722,9 +722,13 @@ export class PayablesService {
     return result;
   }
 
-  async summary() {
+  async summary(financial?: string) {
+    const where: any = { status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } };
+    if (financial === 'true') where.supplier = { isFinancial: true };
+    else if (financial === 'false') where.supplier = { isFinancial: false };
+
     const pending = await this.prisma.payable.findMany({
-      where: { status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } },
+      where,
       include: {
         supplier: { select: { id: true, name: true } },
       },
