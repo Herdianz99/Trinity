@@ -13,6 +13,7 @@ import {
   computeLineBrechaUsd,
   computeLineDivisaDiscountAbsorbedUsd,
   buildDifferentialFundSummary,
+  applyFinancialPaymentsToFund,
   DifferentialFundSummary,
 } from '../../common/brecha-fund';
 import {
@@ -220,7 +221,13 @@ export class DashboardService {
         marginPct: profit.marginPct,
         withNoteIvaUsd: profit.profitWithNoteIvaUsd,
         vsLastPeriod: pctChange(profit.profitUsd, prevProfit.profitUsd),
-        differentialFund: profit.differentialFund,
+        differentialFund: profit.differentialFund
+          ? applyFinancialPaymentsToFund(
+              profit.differentialFund,
+              payments.financialPaidUsd,
+              payments.financialPaidCount,
+            )
+          : null,
       },
       groupSales: {
         totalUsd: groupSales.totalUsd,
@@ -1763,20 +1770,49 @@ export class DashboardService {
   // procesados) en las fechas mostradas. Misma fuente y criterio que /receipts/payment.
   private async getPaymentsInPeriod(fromYmd: string, toYmd: string) {
     // documentDate es date-only a medianoche UTC de la fecha-Caracas → se compara con caracasDateKey.
-    const receipts = await this.prisma.receipt.findMany({
-      where: {
-        type: 'PAYMENT',
-        status: 'POSTED',
-        documentDate: { gte: caracasDateKey(fromYmd), lte: caracasDateKey(toYmd) },
-      },
-      select: { totalUsd: true, totalBsHistoric: true },
-    });
+    const docDateRange = { gte: caracasDateKey(fromYmd), lte: caracasDateKey(toYmd) };
+    const [receipts, financialPayments] = await Promise.all([
+      this.prisma.receipt.findMany({
+        where: {
+          type: 'PAYMENT',
+          status: 'POSTED',
+          documentDate: docDateRange,
+        },
+        select: { totalUsd: true, totalBsHistoric: true },
+      }),
+      // Pagos reales a CxP de proveedores financieros (excluye cruces a cero sin metodo de pago)
+      this.prisma.payablePayment.findMany({
+        where: {
+          methodId: { not: null },
+          receipt: {
+            type: 'PAYMENT',
+            status: 'POSTED',
+            documentDate: docDateRange,
+          },
+          payable: { supplier: { isFinancial: true } },
+        },
+        select: { amountUsd: true, amountBs: true, receiptId: true },
+      }),
+    ]);
+
     let paidUsd = 0, paidBs = 0;
     for (const r of receipts) { paidUsd += r.totalUsd; paidBs += r.totalBsHistoric; }
+
+    let financialPaidUsd = 0, financialPaidBs = 0;
+    const financialReceiptIds = new Set<string>();
+    for (const fp of financialPayments) {
+      financialPaidUsd += fp.amountUsd;
+      financialPaidBs += fp.amountBs;
+      if (fp.receiptId) financialReceiptIds.add(fp.receiptId);
+    }
+
     return {
       paidUsd: round2(paidUsd),
       paidBs: round2(paidBs),
       paidCount: receipts.length,
+      financialPaidUsd: round2(financialPaidUsd),
+      financialPaidBs: round2(financialPaidBs),
+      financialPaidCount: financialReceiptIds.size || financialPayments.length,
     };
   }
 
@@ -1812,21 +1848,47 @@ export class DashboardService {
   // ── Payables (always current, ignores period) ─────────────────────────────
 
   private async getPayables() {
-    const all = await this.prisma.payable.findMany({
-      where: { status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } },
-      select: { netPayableUsd: true, paidAmountUsd: true, status: true },
-    });
+    const [all, financialSupplierCount] = await Promise.all([
+      this.prisma.payable.findMany({
+        where: { status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } },
+        select: {
+          netPayableUsd: true,
+          paidAmountUsd: true,
+          status: true,
+          supplier: { select: { isFinancial: true } },
+        },
+      }),
+      this.prisma.supplier.count({ where: { isActive: true, isFinancial: true } }),
+    ]);
 
     let totalPendingUsd = 0;
     let totalOverdueUsd = 0;
     let overdueCount = 0;
+    let commercialPendingUsd = 0;
+    let commercialCount = 0;
+    let financialPendingUsd = 0;
+    let financialOverdueUsd = 0;
+    let financialCount = 0;
+    let financialOverdueCount = 0;
 
     for (const p of all) {
       const balance = p.netPayableUsd - p.paidAmountUsd;
+      const isFin = Boolean(p.supplier?.isFinancial);
       totalPendingUsd += balance;
       if (p.status === 'OVERDUE') {
         totalOverdueUsd += balance;
         overdueCount++;
+      }
+      if (isFin) {
+        financialPendingUsd += balance;
+        financialCount++;
+        if (p.status === 'OVERDUE') {
+          financialOverdueUsd += balance;
+          financialOverdueCount++;
+        }
+      } else {
+        commercialPendingUsd += balance;
+        commercialCount++;
       }
     }
 
@@ -1835,6 +1897,13 @@ export class DashboardService {
       totalOverdueUsd: round2(totalOverdueUsd),
       count: all.length,
       overdueCount,
+      commercialPendingUsd: round2(commercialPendingUsd),
+      commercialCount,
+      financialPendingUsd: round2(financialPendingUsd),
+      financialOverdueUsd: round2(financialOverdueUsd),
+      financialCount,
+      financialOverdueCount,
+      hasFinancialSuppliers: financialSupplierCount > 0 || financialCount > 0,
     };
   }
 

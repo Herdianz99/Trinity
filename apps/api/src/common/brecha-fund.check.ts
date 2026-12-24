@@ -5,6 +5,7 @@ import {
   computeLineBrechaUsd,
   computeLineDivisaDiscountAbsorbedUsd,
   buildDifferentialFundSummary,
+  applyFinancialPaymentsToFund,
 } from './brecha-fund.ts';
 
 let passed = 0;
@@ -255,6 +256,32 @@ test('caso 11: opt-in apagado (divisaDiscountPct = 0) -> absorcion siempre 0', (
     divisaShare: 1,
   });
   assert.strictEqual(absorbed, 0);
+});
+
+test('caso 12: applyFinancialPaymentsToFund descuenta pagos CxP financieras y deja saldo positivo', () => {
+  const base = buildDifferentialFundSummary({
+    salesBrechaUsd: 1500,
+    returnsBrechaUsd: 0,
+    salesDivisaDiscountUsd: 300,
+    returnsDivisaDiscountUsd: 0,
+  });
+  const res = applyFinancialPaymentsToFund(base, 850.25, 3);
+  assert.strictEqual(res.netUsd, 1200);
+  assert.strictEqual(res.financialPaidUsd, 850.25);
+  assert.strictEqual(res.financialPaidCount, 3);
+  assert.strictEqual(res.remainingAfterFinancialUsd, 349.75);
+});
+
+test('caso 13: applyFinancialPaymentsToFund permite saldo negativo si pagos superan lo generado', () => {
+  const base = buildDifferentialFundSummary({
+    salesBrechaUsd: 500,
+    returnsBrechaUsd: 100,
+    salesDivisaDiscountUsd: 50,
+    returnsDivisaDiscountUsd: 0,
+  });
+  const res = applyFinancialPaymentsToFund(base, 600, 2);
+  assert.strictEqual(res.netUsd, 350);
+  assert.strictEqual(res.remainingAfterFinancialUsd, -250);
 });
 
 console.log(`\nTodas las pruebas pasaron (${passed}/${passed}).`);

@@ -625,6 +625,7 @@ model Supplier {
   bankDocType           String? // R = RIF, C = cedula, P = pasaporte (plantilla Bancaribe)
   creditDays            Int                    @default(0)
   isRetentionAgent      Boolean                @default(false)
+  isFinancial           Boolean                @default(false) // proveedor financiero: sus CxP se desglosan y sus pagos se descuentan del Fondo diferencial
   supplierType          SupplierType?
   islrConceptId         String?
   islrConcept           IslrRetentionType?     @relation("SupplierIslrConcept", fields: [islrConceptId], references: [id])
@@ -644,6 +645,8 @@ model Supplier {
   supplierOrderItems    SupplierOrderItem[]
   createdAt             DateTime               @default(now())
   updatedAt             DateTime               @updatedAt
+
+  @@index([isFinancial])
 }
 
 // ============================================

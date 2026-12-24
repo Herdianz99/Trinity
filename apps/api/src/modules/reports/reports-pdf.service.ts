@@ -237,9 +237,13 @@ export class ReportsPdfService {
     y += 16;
     if (data.differentialFund) {
       const df = data.differentialFund;
+      const finPart =
+        (df.financialPaidUsd ?? 0) > 0
+          ? `  |  Pagado CxP fin.: -$${this.fmt(df.financialPaidUsd)}  |  Restante: $${this.fmt(df.remainingAfterFinancialUsd ?? df.netUsd)}`
+          : '';
       doc.fontSize(8).font('Helvetica');
       doc.text(
-        `Fondo Diferencial: $${this.fmt(df.netUsd)}  (Brecha generada: $${this.fmt(df.generatedUsd)}  |  Desc. divisa: -$${this.fmt(df.divisaDiscountUsd)})`,
+        `Fondo Diferencial: $${this.fmt(df.netUsd)}  (Brecha: $${this.fmt(df.generatedUsd)}  |  Desc. divisa: -$${this.fmt(df.divisaDiscountUsd)}${finPart})`,
         40,
         y,
         { width: 515 },

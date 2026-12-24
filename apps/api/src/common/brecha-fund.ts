@@ -7,8 +7,14 @@ export interface DifferentialFundSummary {
   generatedUsd: number;
   /** Descuento por pago en divisa absorbido por el fondo, neto de devoluciones (USD). */
   divisaDiscountUsd: number;
-  /** Saldo neto del Fondo diferencial: generatedUsd - divisaDiscountUsd (USD). */
+  /** Saldo neto del Fondo diferencial antes de pagos financieros: generatedUsd - divisaDiscountUsd (USD). */
   netUsd: number;
+  /** Pagos reales a CxP de proveedores financieros en el periodo (USD, excluye cruces sin metodo). */
+  financialPaidUsd?: number;
+  /** Cantidad de pagos aplicados a CxP de proveedores financieros en el periodo. */
+  financialPaidCount?: number;
+  /** Saldo restante del Fondo diferencial tras descontar los pagos financieros (netUsd - financialPaidUsd). */
+  remainingAfterFinancialUsd?: number;
 }
 
 export interface InvoicePaymentSlice {
@@ -128,5 +134,24 @@ export function buildDifferentialFundSummary(args: {
     generatedUsd: round2(generatedRaw),
     divisaDiscountUsd: round2(divisaDiscountRaw),
     netUsd: round2(netRaw),
+  };
+}
+
+/**
+ * Incorpora los pagos reales a CxP de proveedores financieros al resumen del Fondo diferencial
+ * para mostrar cuanto genero el fondo, cuanto se pago de CxP financieras y cuanto queda disponible.
+ */
+export function applyFinancialPaymentsToFund(
+  fund: DifferentialFundSummary,
+  financialPaidUsd: number,
+  financialPaidCount = 0,
+): DifferentialFundSummary {
+  const paid = round2(Math.max(0, financialPaidUsd || 0));
+  const count = Math.max(0, Math.floor(financialPaidCount || 0));
+  return {
+    ...fund,
+    financialPaidUsd: paid,
+    financialPaidCount: count,
+    remainingAfterFinancialUsd: round2(fund.netUsd - paid),
   };
 }

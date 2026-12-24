@@ -546,6 +546,11 @@ export class PayablesService {
     if (query.supplierId) {
       where.supplierId = query.supplierId;
     }
+    if (query.financial === 'true') {
+      where.AND = [...(where.AND || []), { supplier: { isFinancial: true } }];
+    } else if (query.financial === 'false') {
+      where.AND = [...(where.AND || []), { supplier: { isFinancial: false } }];
+    }
     // Busqueda libre por: nombre de proveedor, N° de documento de la CxP, N° de factura
     // del proveedor (compra), y correlativos de los documentos (CXP/... y FC-...).
     const search = query.search?.trim();
@@ -607,7 +612,7 @@ export class PayablesService {
         take: limit,
         orderBy: { createdAt: 'desc' },
         include: {
-          supplier: { select: { id: true, name: true } },
+          supplier: { select: { id: true, name: true, isFinancial: true } },
           purchaseOrder: { select: { id: true, number: true, supplierInvoiceNumber: true } },
           serie: { select: { id: true, name: true, isFiscal: true } },
           payments: {

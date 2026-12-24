@@ -37,6 +37,9 @@ interface DifferentialFund {
   divisaDiscountUsd: number;
   netUsd: number;
   divisaDiscountPct: number;
+  financialPaidUsd?: number;
+  financialPaidCount?: number;
+  remainingAfterFinancialUsd?: number;
 }
 
 interface ProfitMarginReport {
@@ -332,6 +335,30 @@ export default function ProfitMarginReportPage() {
                     ${fmt(report.differentialFund.netUsd)}
                   </span>
                 </div>
+                {(report.differentialFund.financialPaidUsd ?? 0) > 0 && (
+                  <>
+                    <div className="pl-4 border-l border-slate-700/60">
+                      <span className="block text-[11px] text-slate-400">
+                        Pagado CxP fin. ({report.differentialFund.financialPaidCount ?? 0})
+                      </span>
+                      <span className="font-semibold text-rose-300">
+                        -${fmt(report.differentialFund.financialPaidUsd ?? 0)}
+                      </span>
+                    </div>
+                    <div className="pl-4 border-l border-slate-700/60">
+                      <span className="block text-[11px] text-slate-400">Restante fondo</span>
+                      <span
+                        className={`text-base font-bold ${
+                          (report.differentialFund.remainingAfterFinancialUsd ?? report.differentialFund.netUsd) >= 0
+                            ? 'text-emerald-300'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        ${fmt(report.differentialFund.remainingAfterFinancialUsd ?? report.differentialFund.netUsd)}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}

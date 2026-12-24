@@ -58,7 +58,7 @@ export class SuppliersService {
 
   // isActive='true' -> solo activos (selectores para crear compras/gastos/CxP); 'false' -> solo
   // inactivos; sin el parametro -> todos (listado de proveedores, filtros de reportes).
-  async findAll(query?: { search?: string; isRetentionAgent?: string; isActive?: string; limit?: string }) {
+  async findAll(query?: { search?: string; isRetentionAgent?: string; isFinancial?: string; isActive?: string; limit?: string }) {
     const where: any = {};
     if (query?.isActive === 'true') where.isActive = true;
     if (query?.isActive === 'false') where.isActive = false;
@@ -72,6 +72,8 @@ export class SuppliersService {
 
     if (query?.isRetentionAgent === 'true') where.isRetentionAgent = true;
     if (query?.isRetentionAgent === 'false') where.isRetentionAgent = false;
+    if (query?.isFinancial === 'true') where.isFinancial = true;
+    if (query?.isFinancial === 'false') where.isFinancial = false;
 
     return this.prisma.supplier.findMany({
       where,

@@ -1,10 +1,16 @@
-import { IsOptional, IsString, IsBoolean } from 'class-validator';
+import { IsOptional, IsString, IsBoolean, IsIn } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class QueryPayablesDto {
   @IsOptional()
   @IsString()
   supplierId?: string;
+
+  // Filtro por tipo de proveedor: 'true' = solo financieros, 'false' = solo comerciales
+  @IsOptional()
+  @IsString()
+  @IsIn(['true', 'false'])
+  financial?: string;
 
   // Busqueda libre: nombre de proveedor, N° de documento de la CxP, N° de factura de
   // compra, y correlativos (CXP/... y FC-...)

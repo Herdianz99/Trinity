@@ -10,13 +10,14 @@ import { useRouter } from 'next/navigation';
 interface Supplier {
   id: string; name: string; rif: string | null; phone: string | null;
   email: string | null; contactName: string | null;
-  isRetentionAgent: boolean; isActive: boolean;
+  isRetentionAgent: boolean; isFinancial?: boolean; isActive: boolean;
 }
 
 export default function SuppliersPage() {
   const router = useRouter();
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [search, setSearch] = useState('');
+  const [financialFilter, setFinancialFilter] = useState<'all' | 'true' | 'false'>('all');
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -25,10 +26,11 @@ export default function SuppliersPage() {
     try {
       const params = new URLSearchParams();
       if (search) params.set('search', search);
+      if (financialFilter !== 'all') params.set('isFinancial', financialFilter);
       const res = await fetch(`/api/proxy/suppliers?${params}`);
       if (res.ok) setSuppliers(await res.json());
     } catch { /* ignore */ } finally { setLoading(false); }
-  }, [search]);
+  }, [search, financialFilter]);
 
   useEffect(() => { document.title = 'Proveedores | Trinity ERP'; }, []);
   useEffect(() => { fetchSuppliers(); }, [fetchSuppliers]);
@@ -62,12 +64,21 @@ export default function SuppliersPage() {
         </div>
       )}
 
-      <div className="card p-4 mb-6">
-        <div className="relative max-w-md">
+      <div className="card p-4 mb-6 flex flex-wrap items-center gap-3">
+        <div className="relative flex-1 min-w-[220px] max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
           <input type="text" placeholder="Buscar por nombre o RIF..." value={search}
             onChange={e => setSearch(e.target.value)} className="input-field pl-9 !py-2.5 text-sm" />
         </div>
+        <select
+          value={financialFilter}
+          onChange={(e) => setFinancialFilter(e.target.value as 'all' | 'true' | 'false')}
+          className="input-field !w-auto !py-2.5 text-sm"
+        >
+          <option value="all">Tipo: Todos</option>
+          <option value="true">Solo Financieros</option>
+          <option value="false">Solo Comerciales</option>
+        </select>
       </div>
 
       <div className="card overflow-hidden">
@@ -93,9 +104,16 @@ export default function SuppliersPage() {
               ) : suppliers.map(s => (
                 <tr key={s.id} className="border-b border-slate-700/30 hover:bg-slate-800/40 transition-colors cursor-pointer" onClick={() => router.push(`/catalog/suppliers/${s.id}`)}>
                   <td className="px-4 py-3">
-                    <Link href={`/catalog/suppliers/${s.id}`} className="text-white font-medium hover:text-blue-400 transition-colors">
-                      {s.name}
-                    </Link>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Link href={`/catalog/suppliers/${s.id}`} className="text-white font-medium hover:text-blue-400 transition-colors">
+                        {s.name}
+                      </Link>
+                      {s.isFinancial && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium">
+                          Financiero
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3 text-slate-400 hidden md:table-cell font-mono text-xs">{s.rif || '—'}</td>
                   <td className="px-4 py-3 text-slate-400 hidden lg:table-cell">{s.phone || '—'}</td>

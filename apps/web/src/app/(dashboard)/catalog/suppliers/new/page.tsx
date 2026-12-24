@@ -9,7 +9,7 @@ const defaultForm = {
   name: '', rif: '', phone: '', email: '', address: '', contactName: '',
   paymentMethod: '',
   bankAccount: '', bankDocType: 'R',
-  creditDays: 0, isRetentionAgent: false, isActive: true,
+  creditDays: 0, isRetentionAgent: false, isFinancial: false, isActive: true,
 };
 
 export default function NewSupplierPage() {
@@ -61,7 +61,9 @@ export default function NewSupplierPage() {
         bankAccount: form.bankAccount || undefined,
         bankDocType: form.bankAccount ? form.bankDocType : undefined,
         creditDays: Number(form.creditDays) || 0,
-        isRetentionAgent: form.isRetentionAgent, isActive: form.isActive,
+        isRetentionAgent: form.isRetentionAgent,
+        isFinancial: form.isFinancial,
+        isActive: form.isActive,
       };
       const res = await fetch('/api/proxy/suppliers', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -166,10 +168,14 @@ export default function NewSupplierPage() {
             <p className="text-[10px] text-slate-500 mt-1">El número es el del campo RIF.</p>
           </div>
         </div>
-        <div className="flex items-center gap-6">
+        <div className="flex flex-wrap items-center gap-6">
           <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
             <input type="checkbox" checked={form.isRetentionAgent} onChange={e => setForm(f => ({ ...f, isRetentionAgent: e.target.checked }))} className="rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40" />
             Agente de retencion
+          </label>
+          <label className="flex items-center gap-2 text-sm text-cyan-300 cursor-pointer select-none" title="Sus CxP se desglosan en el Dashboard y sus pagos se descuentan del Fondo diferencial">
+            <input type="checkbox" checked={form.isFinancial} onChange={e => setForm(f => ({ ...f, isFinancial: e.target.checked }))} className="rounded border-slate-600 bg-slate-700 text-cyan-500 focus:ring-cyan-500/40" />
+            Proveedor financiero
           </label>
         </div>
         <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-700/50">

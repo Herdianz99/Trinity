@@ -13,7 +13,7 @@ interface Supplier {
   paymentMethod: string | null;
   bankAccount: string | null; bankDocType: string | null;
   creditDays: number;
-  isRetentionAgent: boolean; isActive: boolean; supplierType: string | null;
+  isRetentionAgent: boolean; isFinancial?: boolean; isActive: boolean; supplierType: string | null;
   islrConceptId: string | null;
   islrConcept: { id: string; codigo: number; descripcion: string } | null;
 }
@@ -91,7 +91,9 @@ export default function SupplierDetailPage() {
         paymentMethod: data.paymentMethod || '',
         bankAccount: data.bankAccount || '', bankDocType: data.bankDocType || 'R',
         creditDays: data.creditDays ?? 0,
-        isRetentionAgent: data.isRetentionAgent, isActive: data.isActive,
+        isRetentionAgent: data.isRetentionAgent,
+        isFinancial: Boolean(data.isFinancial),
+        isActive: data.isActive,
         supplierType: data.supplierType || '',
         islrConceptId: data.islrConceptId || '',
       });
@@ -152,7 +154,9 @@ export default function SupplierDetailPage() {
         bankAccount: form.bankAccount || null,
         bankDocType: form.bankAccount ? form.bankDocType : null,
         creditDays: Number(form.creditDays) || 0,
-        isRetentionAgent: form.isRetentionAgent, isActive: form.isActive,
+        isRetentionAgent: form.isRetentionAgent,
+        isFinancial: Boolean(form.isFinancial),
+        isActive: form.isActive,
         supplierType: form.supplierType || null,
         islrConceptId: form.islrConceptId || null,
       };
@@ -294,10 +298,14 @@ export default function SupplierDetailPage() {
                 </select>
               </div>
             </div>
-            <div className="flex items-center gap-6">
+            <div className="flex flex-wrap items-center gap-6">
               <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
                 <input type="checkbox" checked={form.isRetentionAgent ?? false} onChange={e => setForm((f: any) => ({ ...f, isRetentionAgent: e.target.checked }))} className="rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40" />
                 Agente de retencion
+              </label>
+              <label className="flex items-center gap-2 text-sm text-cyan-300 cursor-pointer select-none" title="Sus CxP se desglosan en el Dashboard y sus pagos se descuentan del Fondo diferencial">
+                <input type="checkbox" checked={form.isFinancial ?? false} onChange={e => setForm((f: any) => ({ ...f, isFinancial: e.target.checked }))} className="rounded border-slate-600 bg-slate-700 text-cyan-500 focus:ring-cyan-500/40" />
+                Proveedor financiero
               </label>
               <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer select-none">
                 <input type="checkbox" checked={form.isActive ?? true} onChange={e => setForm((f: any) => ({ ...f, isActive: e.target.checked }))} className="rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40" />

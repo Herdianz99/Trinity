@@ -49,6 +49,11 @@ export class CreateSupplierDto {
   @IsBoolean()
   isRetentionAgent?: boolean;
 
+  @ApiProperty({ required: false, default: false, description: 'Proveedor financiero: sus CxP se desglosan y sus pagos se descuentan del Fondo diferencial' })
+  @IsOptional()
+  @IsBoolean()
+  isFinancial?: boolean;
+
   @ApiProperty({ required: false, enum: SupplierType })
   @IsOptional()
   @IsEnum(SupplierType)

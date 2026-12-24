@@ -152,7 +152,7 @@ const DASHBOARD_HELP: MetricHelp[] = [
       'Margen = ganancia ÷ ventas sin IVA × 100.',
       '"Prom." = ticket promedio = Ventas (neto) ÷ n° de facturas.',
       '"Otros ingresos" = ganancia + el IVA cobrado en notas de entrega (series no fiscales).',
-      '"Fondo diferencial" (si hay % de descuento por divisa en /config) = brecha acumulada del período − descuentos por pago en divisa hasta ese tope (proporcional al pago en divisa, neto de devoluciones). Ese descuento por divisa se devuelve a la ganancia; cualquier exceso (ej. cashback) o descuento en Bs sigue restando de la ganancia.',
+      '"Fondo diferencial" (si hay % de descuento por divisa en /config) = brecha acumulada del período − descuentos por pago en divisa hasta ese tope (proporcional al pago en divisa, neto de devoluciones). Si existen proveedores marcados como "Financiero", también muestra cuánto se pagó en CxP financieras en el período (excluyendo cruces a cero) y el saldo restante del fondo.',
     ],
   },
   {

@@ -100,10 +100,20 @@ interface DashboardData {
     totalOverdueUsd: number;
     count: number;
     overdueCount: number;
+    commercialPendingUsd?: number;
+    commercialCount?: number;
+    financialPendingUsd?: number;
+    financialOverdueUsd?: number;
+    financialCount?: number;
+    financialOverdueCount?: number;
+    hasFinancialSuppliers?: boolean;
     // Pagos DEL PERIODO mostrado (recibos de pago POSTED), no el saldo pendiente.
     paidUsd: number;
     paidBs: number;
     paidCount: number;
+    financialPaidUsd?: number;
+    financialPaidBs?: number;
+    financialPaidCount?: number;
   };
   salesTimeline: { label: string; totalUsd: number; count: number }[];
   financing: {
@@ -133,6 +143,9 @@ interface DashboardData {
       generatedUsd: number;
       divisaDiscountUsd: number;
       netUsd: number;
+      financialPaidUsd?: number;
+      financialPaidCount?: number;
+      remainingAfterFinancialUsd?: number;
     } | null;
   };
   groupSales: {
@@ -438,23 +451,64 @@ export default function DashboardGerencialClient() {
                       ${fmt(data.profit.withNoteIvaUsd ?? data.profit.totalUsd)}
                     </span>
                   </span>
-                  {data.profit.differentialFund && (
-                    <span
-                      className="block mt-0.5 text-[11px] text-slate-500"
-                      title={`Brecha generada: $${fmt(data.profit.differentialFund.generatedUsd)} · Desc. divisa: -$${fmt(data.profit.differentialFund.divisaDiscountUsd)}`}
-                    >
-                      Fondo diferencial:{' '}
-                      <span
-                        className={
-                          data.profit.differentialFund.netUsd >= 0
-                            ? 'text-cyan-300/85 font-semibold'
-                            : 'text-rose-400 font-semibold'
-                        }
-                      >
-                        ${fmt(data.profit.differentialFund.netUsd)}
+                  {data.profit.differentialFund && (() => {
+                    const df = data.profit.differentialFund;
+                    const showFin =
+                      Boolean(data.payables.hasFinancialSuppliers) ||
+                      (df.financialPaidUsd ?? 0) > 0;
+                    const finPaid = df.financialPaidUsd ?? 0;
+                    const remaining = df.remainingAfterFinancialUsd ?? df.netUsd;
+                    const tooltip = showFin
+                      ? `Brecha generada: $${fmt(df.generatedUsd)} · Desc. divisa: -$${fmt(df.divisaDiscountUsd)} · Fondo neto: $${fmt(df.netUsd)} · Pagado CxP fin.: -$${fmt(finPaid)} (${df.financialPaidCount ?? 0}) · Restante: $${fmt(remaining)}`
+                      : `Brecha generada: $${fmt(df.generatedUsd)} · Desc. divisa: -$${fmt(df.divisaDiscountUsd)}`;
+                    return (
+                      <span className="block mt-0.5 text-[11px] text-slate-500" title={tooltip}>
+                        {showFin ? (
+                          <>
+                            Fondo dif.:{' '}
+                            <span
+                              className={
+                                df.netUsd >= 0
+                                  ? 'text-cyan-300/85 font-semibold'
+                                  : 'text-rose-400 font-semibold'
+                              }
+                            >
+                              ${fmt(df.netUsd)}
+                            </span>
+                            {' · '}Pagado fin.:{' '}
+                            <span className="text-rose-300 font-semibold">
+                              -${fmt(finPaid)}
+                            </span>
+                            <span className="block mt-0.5">
+                              Restante fondo:{' '}
+                              <span
+                                className={
+                                  remaining >= 0
+                                    ? 'text-emerald-300 font-semibold'
+                                    : 'text-rose-400 font-semibold'
+                                }
+                              >
+                                ${fmt(remaining)}
+                              </span>
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            Fondo diferencial:{' '}
+                            <span
+                              className={
+                                df.netUsd >= 0
+                                  ? 'text-cyan-300/85 font-semibold'
+                                  : 'text-rose-400 font-semibold'
+                              }
+                            >
+                              ${fmt(df.netUsd)}
+                            </span>
+                          </>
+                        )}
                       </span>
-                    </span>
-                  )}
+                    );
+                  })()}
                 </>
               }
               change={data.profit.vsLastPeriod}
@@ -726,34 +780,70 @@ export default function DashboardGerencialClient() {
               </div>
             </Link>
 
-            <Link href="/payables" className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5 block cursor-pointer transition-colors hover:border-emerald-500/40 hover:bg-slate-800/80">
-              <div className="flex items-center gap-2 mb-3">
-                <div className="p-1.5 rounded-lg bg-rose-500/15">
-                  <ArrowDownRight size={16} className="text-rose-400" />
+            <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5 transition-colors hover:border-emerald-500/40 hover:bg-slate-800/80">
+              <Link href="/payables" className="block">
+                <div className="flex items-center gap-2 mb-3">
+                  <div className="p-1.5 rounded-lg bg-rose-500/15">
+                    <ArrowDownRight size={16} className="text-rose-400" />
+                  </div>
+                  <h3 className="text-sm font-semibold text-slate-300">Cuentas por Pagar</h3>
+                  <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-400 font-medium">TIEMPO REAL</span>
                 </div>
-                <h3 className="text-sm font-semibold text-slate-300">Cuentas por Pagar</h3>
-                <span className="ml-auto text-[10px] px-2 py-0.5 rounded-full bg-slate-700/60 text-slate-400 font-medium">TIEMPO REAL</span>
-              </div>
-              <p className="text-2xl font-bold text-white tabular-nums">${fmt(data.payables.totalPendingUsd)}</p>
-              <div className="flex items-center gap-3 mt-2">
-                <span className="text-xs text-slate-400">{data.payables.count} documentos</span>
-                {data.payables.overdueCount > 0 && (
-                  <span className="text-xs text-red-400 flex items-center gap-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                    ${fmt(data.payables.totalOverdueUsd)} vencidas ({data.payables.overdueCount})
-                  </span>
-                )}
-              </div>
+                <p className="text-2xl font-bold text-white tabular-nums">${fmt(data.payables.totalPendingUsd)}</p>
+                <div className="flex items-center gap-3 mt-2">
+                  <span className="text-xs text-slate-400">{data.payables.count} documentos</span>
+                  {data.payables.overdueCount > 0 && (
+                    <span className="text-xs text-red-400 flex items-center gap-1">
+                      <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                      ${fmt(data.payables.totalOverdueUsd)} vencidas ({data.payables.overdueCount})
+                    </span>
+                  )}
+                </div>
+              </Link>
+              {/* Desglose Comerciales vs. Financieras cuando hay proveedores financieros */}
+              {(data.payables.hasFinancialSuppliers || (data.payables.financialCount ?? 0) > 0) && (
+                <div className="mt-2.5 pt-2.5 border-t border-slate-700/40 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                  <Link
+                    href="/payables?financial=false"
+                    className="text-slate-300 hover:text-white transition-colors tabular-nums"
+                  >
+                    Comerciales:{' '}
+                    <span className="font-semibold">${fmt(data.payables.commercialPendingUsd ?? 0)}</span>{' '}
+                    <span className="text-slate-500">({data.payables.commercialCount ?? 0})</span>
+                  </Link>
+                  <span className="text-slate-600">·</span>
+                  <Link
+                    href="/payables?financial=true"
+                    className="text-cyan-300 hover:text-cyan-200 transition-colors tabular-nums"
+                    title={
+                      (data.payables.financialOverdueCount ?? 0) > 0
+                        ? `Incluye $${fmt(data.payables.financialOverdueUsd ?? 0)} vencidas (${data.payables.financialOverdueCount})`
+                        : 'Ver cuentas por pagar financieras'
+                    }
+                  >
+                    Financieras:{' '}
+                    <span className="font-semibold">${fmt(data.payables.financialPendingUsd ?? 0)}</span>{' '}
+                    <span className="text-cyan-400/70">({data.payables.financialCount ?? 0})</span>
+                  </Link>
+                </div>
+              )}
               {/* Monto PAGADO en el periodo mostrado (recibos de pago), aparte del saldo por pagar. */}
-              <div className="mt-3 pt-3 border-t border-slate-700/50">
+              <Link href="/payables" className="block mt-3 pt-3 border-t border-slate-700/50">
                 <span className="text-xs text-slate-400">Pagado en el periodo</span>
                 <p className="text-sm font-semibold text-rose-400 tabular-nums mt-0.5">
                   ${fmt(data.payables.paidUsd)}
                   <span className="text-slate-500 font-normal"> · Bs {fmt(data.payables.paidBs)}</span>
                 </p>
-                <span className="text-[11px] text-slate-500">{data.payables.paidCount} recibo{data.payables.paidCount !== 1 ? 's' : ''} de pago</span>
-              </div>
-            </Link>
+                <span className="text-[11px] text-slate-500">
+                  {data.payables.paidCount} recibo{data.payables.paidCount !== 1 ? 's' : ''} de pago
+                  {(data.payables.financialPaidUsd ?? 0) > 0 && (
+                    <span className="text-cyan-300/85">
+                      {' '}· Financieras: ${fmt(data.payables.financialPaidUsd ?? 0)} ({data.payables.financialPaidCount ?? 0})
+                    </span>
+                  )}
+                </span>
+              </Link>
+            </div>
           </div>
 
           {/* ═══ Row 3: Sales Chart + Sellers ═══ */}

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { InvoiceStatus, Prisma } from '@prisma/client';
-import { caracasDayStart, caracasDayEnd } from '../../common/timezone';
+import { caracasDayStart, caracasDayEnd, caracasDateKey } from '../../common/timezone';
 import { resolveBregaPct, effectiveCost } from '../../common/pricing';
 import { buildCategoryBregaMap } from '../../common/category-brega';
 import {
@@ -9,6 +9,7 @@ import {
   computeLineBrechaUsd,
   computeLineDivisaDiscountAbsorbedUsd,
   buildDifferentialFundSummary,
+  applyFinancialPaymentsToFund,
 } from '../../common/brecha-fund';
 
 function round2(n: number): number {
@@ -943,17 +944,48 @@ export class ReportsService {
     }
     const totalProfit = round2(totalSales - totalCost + totalDivisaAbsorbed);
     const avgMargin = totalSales > 0 ? round2((totalProfit / totalSales) * 100) : 0;
-    const differentialFund = fundEnabled
-      ? {
-          ...buildDifferentialFundSummary({
-            salesBrechaUsd: salesBrecha,
-            returnsBrechaUsd: returnsBrecha,
-            salesDivisaDiscountUsd: salesDivisaAbsorbed,
-            returnsDivisaDiscountUsd: returnsDivisaAbsorbed,
-          }),
-          divisaDiscountPct,
-        }
-      : null;
+
+    let differentialFund = null;
+    if (fundEnabled) {
+      const docDateRange = {
+        gte: caracasDateKey(fromStr || undefined),
+        lte: caracasDateKey(toStr || undefined),
+      };
+      const finPayments = await this.prisma.payablePayment.findMany({
+        where: {
+          methodId: { not: null },
+          receipt: {
+            type: 'PAYMENT',
+            status: 'POSTED',
+            documentDate: docDateRange,
+          },
+          payable: { supplier: { isFinancial: true } },
+        },
+        select: { amountUsd: true, receiptId: true },
+      });
+      let financialPaidUsd = 0;
+      const finReceiptIds = new Set<string>();
+      for (const fp of finPayments) {
+        financialPaidUsd += fp.amountUsd;
+        if (fp.receiptId) finReceiptIds.add(fp.receiptId);
+      }
+
+      const baseFund = buildDifferentialFundSummary({
+        salesBrechaUsd: salesBrecha,
+        returnsBrechaUsd: returnsBrecha,
+        salesDivisaDiscountUsd: salesDivisaAbsorbed,
+        returnsDivisaDiscountUsd: returnsDivisaAbsorbed,
+      });
+
+      differentialFund = {
+        ...applyFinancialPaymentsToFund(
+          baseFund,
+          financialPaidUsd,
+          finReceiptIds.size || finPayments.length,
+        ),
+        divisaDiscountPct,
+      };
+    }
 
     return {
       rows,

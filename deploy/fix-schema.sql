@@ -3857,3 +3857,8 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN
     ALTER TABLE "HrInboxMessage" ADD CONSTRAINT "HrInboxMessage_senderUserId_fkey" FOREIGN KEY ("senderUserId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+
+-- Proveedor financiero (desglose CxP y consumo Fondo diferencial)
+ALTER TABLE "Supplier" ADD COLUMN IF NOT EXISTS "isFinancial" BOOLEAN NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS "Supplier_isFinancial_idx" ON "Supplier"("isFinancial");

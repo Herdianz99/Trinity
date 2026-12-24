@@ -32,7 +32,7 @@ interface Payable {
   id: string;
   number: string | null;
   supplierId: string;
-  supplier: { id: string; name: string };
+  supplier: { id: string; name: string; isFinancial?: boolean };
   purchaseOrderId: string | null;
   purchaseOrder: { id: string; number: string; supplierInvoiceNumber: string | null } | null;
   documentNumber: string | null;
@@ -123,6 +123,11 @@ export default function PayablesPage() {
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
   const [status, setStatus] = useState('');
+  const [financialFilter, setFinancialFilter] = useState<'all' | 'true' | 'false'>(() => {
+    if (typeof window === 'undefined') return 'all';
+    const q = new URLSearchParams(window.location.search).get('financial');
+    return q === 'true' || q === 'false' ? q : 'all';
+  });
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [overdue, setOverdue] = useState(false);
@@ -164,6 +169,7 @@ export default function PayablesPage() {
       params.set('limit', '20');
       if (search) params.set('search', search);
       if (status) params.set('status', status);
+      if (financialFilter !== 'all') params.set('financial', financialFilter);
       if (from) params.set('from', from);
       if (to) params.set('to', to);
       if (overdue) params.set('overdue', 'true');
@@ -178,13 +184,14 @@ export default function PayablesPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, status, from, to, overdue, dueSoon, dueSoonDays]);
+  }, [page, search, status, financialFilter, from, to, overdue, dueSoon, dueSoonDays]);
 
   // Abre el reporte PDF con TODOS los registros del filtro actual (sin paginacion)
   function openReportPdf() {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (status) params.set('status', status);
+    if (financialFilter !== 'all') params.set('financial', financialFilter);
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (overdue) params.set('overdue', 'true');
@@ -197,6 +204,7 @@ export default function PayablesPage() {
     const params = new URLSearchParams();
     if (search) params.set('search', search);
     if (status) params.set('status', status);
+    if (financialFilter !== 'all') params.set('financial', financialFilter);
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (overdue) params.set('overdue', 'true');
@@ -551,6 +559,18 @@ export default function PayablesPage() {
             </select>
           </div>
           <div>
+            <label className="text-xs text-slate-400 mb-1 block">Tipo proveedor</label>
+            <select
+              value={financialFilter}
+              onChange={e => { setFinancialFilter(e.target.value as 'all' | 'true' | 'false'); setPage(1); }}
+              className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200"
+            >
+              <option value="all">Todos</option>
+              <option value="true">Solo Financieros</option>
+              <option value="false">Solo Comerciales</option>
+            </select>
+          </div>
+          <div>
             <label className="text-xs text-slate-400 mb-1 block" title="Filtra por fecha de vencimiento">Vence desde</label>
             <input type="date" value={from} onChange={e => { setFrom(e.target.value); setPage(1); }}
               className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200" />
@@ -613,9 +633,16 @@ export default function PayablesPage() {
                 return (
                   <tr key={p.id} className={`border-b border-slate-700/30 hover:bg-slate-700/20 transition-colors ${rowOverdue ? 'bg-red-500/5' : rowNearDue ? 'bg-amber-500/5' : ''}`}>
                     <td className="px-4 py-3">
-                      <Link href={`/payables/${p.id}`} className="text-slate-200 hover:text-green-400 hover:underline">
-                        {p.supplier.name}
-                      </Link>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Link href={`/payables/${p.id}`} className="text-slate-200 hover:text-green-400 hover:underline">
+                          {p.supplier.name}
+                        </Link>
+                        {p.supplier.isFinancial && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-medium">
+                            Fin.
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-slate-300 font-mono text-xs">{p.number || p.purchaseOrder?.number || '-'}</td>
                     <td className="px-4 py-3 text-slate-300 font-mono text-xs">{p.documentNumber || p.purchaseOrder?.supplierInvoiceNumber || '-'}</td>
