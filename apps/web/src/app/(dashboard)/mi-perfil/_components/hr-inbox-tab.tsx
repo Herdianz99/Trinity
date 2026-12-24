@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ShieldCheck,
   Plus,
@@ -471,115 +472,118 @@ export function HrInboxTab({ onUnreadChanged }: { onUnreadChanged?: () => void }
         </div>
       )}
 
-      {/* Modal nuevo mensaje */}
-      {showNew && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-[1px] p-4"
-          onClick={() => setShowNew(false)}
-        >
+      {/* Modal nuevo mensaje — montado en document.body vía portal para escapar de transform/overflow-hidden de Reveal */}
+      {showNew &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-lg shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-[2px] p-4"
+            onClick={() => setShowNew(false)}
           >
-            <div className="flex items-start justify-between gap-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <ShieldCheck size={18} className="text-emerald-400" />
-                  Nuevo mensaje confidencial a RRHH
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Solo Recursos Humanos y Dirección verán esta conversación.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNew(false)}
-                className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateThread} className="space-y-3.5">
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1.5">Tipo de mensaje</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(Object.keys(CATEGORY_META) as HrCategory[]).map((key) => {
-                    const active = newCategory === key;
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setNewCategory(key)}
-                        className={`text-left p-2.5 rounded-xl border transition-colors ${
-                          active
-                            ? 'bg-emerald-500/15 border-emerald-500/50 text-white'
-                            : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-600'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{CATEGORY_META[key].label}</div>
-                        <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">
-                          {CATEGORY_META[key].desc}
-                        </div>
-                      </button>
-                    );
-                  })}
+            <div
+              className="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <ShieldCheck size={18} className="text-emerald-400" />
+                    Nuevo mensaje confidencial a RRHH
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Solo Recursos Humanos y Dirección verán esta conversación.
+                  </p>
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Asunto</label>
-                <input
-                  value={newSubject}
-                  onChange={(e) => setNewSubject(e.target.value)}
-                  maxLength={160}
-                  placeholder="Ej. Sugerencia sobre horario / Consulta de recibo / Situación en piso"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-400 mb-1">Mensaje</label>
-                <textarea
-                  value={newBody}
-                  onChange={(e) => setNewBody(e.target.value)}
-                  maxLength={4000}
-                  rows={5}
-                  placeholder="Cuéntanos con confianza lo que necesites comunicar a Recursos Humanos…"
-                  className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50"
-                />
-                <div className="text-[10px] text-slate-500 text-right mt-0.5">
-                  {newBody.length} / 4000
-                </div>
-              </div>
-
-              {formError && (
-                <div className="px-3 py-2 rounded-lg bg-red-500/15 text-red-300 text-xs">
-                  {formError}
-                </div>
-              )}
-
-              <div className="flex items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowNew(false)}
-                  className="flex-1 btn-secondary"
+                  className="p-1 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800"
                 >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating || !newSubject.trim() || !newBody.trim()}
-                  className="flex-1 btn-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  {creating ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                  Enviar a RRHH
+                  <X size={18} />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+
+              <form onSubmit={handleCreateThread} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1.5">Tipo de mensaje</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(Object.keys(CATEGORY_META) as HrCategory[]).map((key) => {
+                      const active = newCategory === key;
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setNewCategory(key)}
+                          className={`text-left p-2.5 rounded-xl border transition-colors ${
+                            active
+                              ? 'bg-emerald-500/15 border-emerald-500/50 text-white'
+                              : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-600'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold">{CATEGORY_META[key].label}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                            {CATEGORY_META[key].desc}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Asunto</label>
+                  <input
+                    value={newSubject}
+                    onChange={(e) => setNewSubject(e.target.value)}
+                    maxLength={160}
+                    placeholder="Ej. Sugerencia sobre horario / Consulta de recibo / Situación en piso"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-400 mb-1">Mensaje</label>
+                  <textarea
+                    value={newBody}
+                    onChange={(e) => setNewBody(e.target.value)}
+                    maxLength={4000}
+                    rows={5}
+                    placeholder="Cuéntanos con confianza lo que necesites comunicar a Recursos Humanos…"
+                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500/50"
+                  />
+                  <div className="text-[10px] text-slate-500 text-right mt-0.5">
+                    {newBody.length} / 4000
+                  </div>
+                </div>
+
+                {formError && (
+                  <div className="px-3 py-2 rounded-lg bg-red-500/15 text-red-300 text-xs">
+                    {formError}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowNew(false)}
+                    className="flex-1 btn-secondary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creating || !newSubject.trim() || !newBody.trim()}
+                    className="flex-1 btn-primary inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  >
+                    {creating ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                    Enviar a RRHH
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
