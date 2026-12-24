@@ -135,7 +135,7 @@ export class MeService {
 
   async getResumen(userId: string) {
     const { id: employeeId, customerId } = await this.resolveEmployee(userId);
-    const [cxc, facturasPend, notifPend] = await Promise.all([
+    const [cxc, facturasPend, notifPend, buzonPend] = await Promise.all([
       customerId
         ? this.prisma.receivable.aggregate({
             where: { customerId, status: { in: ['PENDING', 'PARTIAL', 'OVERDUE'] } },
@@ -146,9 +146,15 @@ export class MeService {
         ? this.prisma.invoice.count({ where: { customerId, status: 'PENDING' } })
         : Promise.resolve(0),
       this.prisma.notificationRecipient.count({ where: { employeeId, ackState: 'PENDIENTE' } }),
+      this.prisma.hrInboxThread.count({ where: { employeeId, employeeUnreadCount: { gt: 0 } } }),
     ]);
     const saldoCxcUsd = r2((cxc._sum.amountUsd || 0) - (cxc._sum.paidAmountUsd || 0));
-    return { saldoCxcUsd, facturasPendientes: facturasPend, notificacionesPendientes: notifPend };
+    return {
+      saldoCxcUsd,
+      facturasPendientes: facturasPend,
+      notificacionesPendientes: notifPend,
+      buzonPendientes: buzonPend,
+    };
   }
 
   async getReciboPdf(userId: string, lineId: string, overtime: boolean): Promise<Buffer> {

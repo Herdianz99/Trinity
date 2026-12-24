@@ -126,6 +126,10 @@ export function middleware(request: NextRequest) {
     if (pathname.startsWith('/store/personalizacion') && payload.role !== 'ADMIN') {
       return NextResponse.redirect(new URL('/403', request.url));
     }
+    // Buzón confidencial RRHH: estrictamente solo ADMIN y RRHH (bloqueado para SUPERVISOR y el resto de roles).
+    if (pathname.startsWith('/rrhh/buzon') && payload.role !== 'ADMIN' && payload.role !== 'RRHH') {
+      return NextResponse.redirect(new URL('/403', request.url));
+    }
 
     const permissions: string[] = payload.permissions || [];
 

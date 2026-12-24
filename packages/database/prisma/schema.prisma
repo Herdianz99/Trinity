@@ -454,6 +454,8 @@ model User {
   disciplinaryActions     DisciplinaryAction[]   @relation("DisciplinaryActionCreator")
   customersCreated        Customer[]             @relation("CustomerCreator")
   notificationsCreated    Notification[]         @relation("NotificationCreator")
+  hrInboxMessagesSent     HrInboxMessage[]       @relation("HrInboxMessageSender")
+  hrInboxThreadsClosed    HrInboxThread[]        @relation("HrInboxThreadCloser")
   priceLogs               ProductPriceLog[]      @relation("ProductPriceLogUser")
   truckTripsCreated       TruckTrip[]            @relation("TruckTripCreatedBy")
   truckTripsClosed        TruckTrip[]            @relation("TruckTripClosedBy")
@@ -2945,6 +2947,7 @@ model Employee {
   disciplinaryActions    DisciplinaryAction[]
   user                   User?                   @relation("EmployeeUser")
   notificationRecipients NotificationRecipient[]
+  hrInboxThreads         HrInboxThread[]
   createdAt              DateTime                @default(now())
   updatedAt              DateTime                @updatedAt
 }
@@ -3379,6 +3382,66 @@ model NotificationRecipient {
 
   @@unique([notificationId, employeeId])
   @@index([employeeId, ackState])
+}
+
+// ============================================
+// BUZON CONFIDENCIAL RRHH (Linea segura Empleado <-> RRHH/ADMIN)
+// Bloqueado estrictamente para SUPERVISOR y otros roles.
+// Ver spec: docs/superpowers/specs/2026-12-24-buzon-confidencial-rrhh-design.md
+// ============================================
+
+enum HrInboxCategory {
+  SUGERENCIA
+  CONSULTA
+  REPORTE
+  OTRO
+}
+
+enum HrInboxStatus {
+  OPEN
+  IN_REVIEW
+  CLOSED
+}
+
+enum HrInboxSenderType {
+  EMPLOYEE
+  HR
+}
+
+model HrInboxThread {
+  id                  String           @id @default(cuid())
+  code                String           @unique // BZN-0001
+  employeeId          String
+  employee            Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  category            HrInboxCategory  @default(SUGERENCIA)
+  subject             String
+  status              HrInboxStatus    @default(OPEN)
+  lastMessageAt       DateTime         @default(now())
+  employeeUnreadCount Int              @default(0) // mensajes de RRHH sin leer por el empleado
+  hrUnreadCount       Int              @default(0) // mensajes del empleado sin leer por RRHH
+  closedAt            DateTime?
+  closedById          String?
+  closedBy            User?            @relation("HrInboxThreadCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  messages            HrInboxMessage[]
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@index([employeeId, lastMessageAt])
+  @@index([status, lastMessageAt])
+  @@index([hrUnreadCount])
+}
+
+model HrInboxMessage {
+  id           String            @id @default(cuid())
+  threadId     String
+  thread       HrInboxThread     @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  senderType   HrInboxSenderType
+  senderUserId String
+  senderUser   User              @relation("HrInboxMessageSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  body         String
+  createdAt    DateTime          @default(now())
+
+  @@index([threadId, createdAt])
 }
 
 // ============================================

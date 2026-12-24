@@ -3,10 +3,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Bell, CreditCard, Receipt, AlertTriangle, FileDown, Wallet, Phone, Mail, MapPin,
   Building2, Briefcase, CalendarClock, Check, X, BadgeCheck, FileText, Landmark, Loader2,
-  KeyRound, Lock, Eye, EyeOff, CheckCircle,
+  KeyRound, Lock, Eye, EyeOff, CheckCircle, ShieldCheck,
 } from 'lucide-react';
 import { NotificationAttachmentsView, type NotificationAttachment } from '@/components/notification-attachments';
 import { fetchTenantInfo, type TenantInfo } from '@/lib/companies';
+import { HrInboxTab } from './_components/hr-inbox-tab';
 
 /* ---------- helpers ---------- */
 const fmt = (n: number) => (n ?? 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -39,7 +40,7 @@ interface Perfil {
   department: { name: string } | null; position: { name: string } | null;
   customer: { name: string; documentType: string; rif: string | null; phone: string | null; email: string | null; address: string | null; creditLimit: number; creditDays: number; code: string | null };
 }
-interface Resumen { saldoCxcUsd: number; facturasPendientes: number; notificacionesPendientes: number; }
+interface Resumen { saldoCxcUsd: number; facturasPendientes: number; notificacionesPendientes: number; buzonPendientes?: number; }
 interface Cxc { id: string; number: string; documentNumber: string | null; amountUsd: number; paidAmountUsd: number; saldoUsd: number; dueDate: string | null; status: string; }
 interface Factura { id: string; number: string; fiscalNumber: string | null; status: string; totalUsd: number; totalPaidUsd: number; saldoUsd: number; createdAt: string; }
 interface Recibo { id: string; grossBs: number; totalDeductionsBs: number; netBs: number; creditDeductionBs: number; payrollRun: { number: string; periodFrom: string; periodTo: string; type: string }; }
@@ -88,7 +89,7 @@ function Info({ icon, label, value }: { icon: React.ReactNode; label: string; va
 }
 
 /* ---------- page ---------- */
-type Tab = 'notificaciones' | 'cxc' | 'facturas' | 'recibos' | 'amonestaciones' | 'seguridad';
+type Tab = 'notificaciones' | 'buzon' | 'cxc' | 'facturas' | 'recibos' | 'amonestaciones' | 'seguridad';
 
 export default function MiPerfilPage() {
   const [perfil, setPerfil] = useState<Perfil | null>(null);
@@ -142,10 +143,21 @@ export default function MiPerfilPage() {
   useEffect(() => { loadAll(); }, []);
 
   const pendientes = useMemo(() => notifs.filter((n) => n.ackState === 'PENDIENTE').length, [notifs]);
+  const buzonPendientes = resumen?.buzonPendientes ?? 0;
 
   // arranca en la pestaña con algo accionable
   useEffect(() => {
-    if (!loading) setTab(pendientes > 0 ? 'notificaciones' : cxc.length ? 'cxc' : 'recibos');
+    if (!loading) {
+      setTab(
+        pendientes > 0
+          ? 'notificaciones'
+          : buzonPendientes > 0
+            ? 'buzon'
+            : cxc.length
+              ? 'cxc'
+              : 'recibos',
+      );
+    }
   }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function ack(id: string, ackState: 'RECIBIDO' | 'RECHAZADO') {
@@ -196,6 +208,7 @@ export default function MiPerfilPage() {
   const pwValid = pwHasMin && pwHasUpper && pwHasNumber && pwMatch && pwCurrent.length > 0;
   const tabs: { key: Tab; label: string; count?: number }[] = [
     { key: 'notificaciones', label: 'Notificaciones', count: pendientes },
+    { key: 'buzon', label: 'Buzón RRHH', count: buzonPendientes },
     { key: 'cxc', label: 'Cuentas por cobrar', count: cxc.length },
     { key: 'facturas', label: 'Facturas', count: facturas.length },
     { key: 'recibos', label: 'Recibos', count: recibos.length },
@@ -252,6 +265,13 @@ export default function MiPerfilPage() {
               <Info icon={<CalendarClock size={15} />} label="Días de crédito" value={c.creditDays} />
             </div>
             <p className="mt-4 text-[11px] text-slate-500 border-t border-slate-700/50 pt-3">Si algún dato está incorrecto, contacta a Recursos Humanos.</p>
+            <button
+              type="button"
+              onClick={() => setTab('buzon')}
+              className="mt-3 w-full px-3 py-2 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-emerald-300 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
+            >
+              <ShieldCheck size={14} /> Escribir a RRHH (confidencial)
+            </button>
             {/* PDF de reglamento interno (solo si está configurado para este grupo/empresa) */}
             {tenant?.reglamentoUrl && (
               <a href={tenant.reglamentoUrl} download={tenant.reglamentoFilename || 'Reglamento Interno.pdf'}
@@ -276,6 +296,15 @@ export default function MiPerfilPage() {
             </div>
 
             <div className="p-4">
+              {/* BUZÓN CONFIDENCIAL RRHH */}
+              {tab === 'buzon' && (
+                <HrInboxTab
+                  onUnreadChanged={() => {
+                    getJson('/api/proxy/me/resumen').then(setResumen).catch(() => {});
+                  }}
+                />
+              )}
+
               {/* NOTIFICACIONES */}
               {tab === 'notificaciones' && (
                 <div className="space-y-3">

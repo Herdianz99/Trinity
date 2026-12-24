@@ -92,6 +92,7 @@ import { TotemModule } from './modules/totem/totem.module';
 import { FleetModule } from './modules/fleet/fleet.module';
 import { CombosModule } from './modules/combos/combos.module';
 import { PurchaseReceptionsModule } from './modules/purchase-receptions/purchase-receptions.module';
+import { HrInboxModule } from './modules/hr-inbox/hr-inbox.module';
 
 @Module({
   imports: [
@@ -185,6 +186,7 @@ import { PurchaseReceptionsModule } from './modules/purchase-receptions/purchase
     FleetModule,
     CombosModule,
     PurchaseReceptionsModule,
+    HrInboxModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientPortalGuard },

@@ -70,6 +70,7 @@ import {
   BellRing,
   Route,
   Clock,
+  Inbox,
 } from 'lucide-react';
 import CompanySwitcher from '@/components/company-switcher';
 import OnlineOrdersAlert from '@/components/online-orders-alert';
@@ -101,6 +102,8 @@ interface MenuItem {
   strictPermission?: boolean;
   // Solo visible para ADMIN.
   adminOnly?: boolean;
+  // Solo visible para ADMIN y RRHH (bloqueado para SUPERVISOR y otros roles).
+  hrInboxOnly?: boolean;
 }
 
 interface MenuSection {
@@ -296,6 +299,7 @@ const menuSections: MenuSection[] = [
       { label: 'Amonestaciones', href: '/payroll/disciplinary', icon: <AlertTriangle size={18} /> },
       { label: 'Tipos de falta', href: '/payroll/fault-types', icon: <Layers size={18} /> },
       { label: 'Notificaciones', href: '/rrhh/notificaciones', icon: <MessageCircle size={18} /> },
+      { label: 'Buzón RRHH', href: '/rrhh/buzon', icon: <Inbox size={18} />, hrInboxOnly: true },
     ],
   },
   {
@@ -473,8 +477,10 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   // Llamados del totem Clover (lo reporta TotemCallsAlert): si el usuario los puede ver y cuantos esperan.
   const [totemCalls, setTotemCalls] = useState({ enabled: false, open: 0 });
   const [companyName, setCompanyName] = useState('');
-  // Pendientes en "Mi Perfil" (notificaciones sin acuse, incl. amonestaciones que generan notif).
+  // Pendientes en "Mi Perfil" (notificaciones sin acuse + respuestas sin leer del buzón RRHH).
   const [miPerfilPending, setMiPerfilPending] = useState(0);
+  // Mensajes de empleados sin leer en el Buzón Confidencial RRHH (solo ADMIN y RRHH).
+  const [hrInboxUnread, setHrInboxUnread] = useState(0);
   // true solo si el usuario tiene perfil de empleado real (el resumen respondió OK).
   const [hasPerfil, setHasPerfil] = useState(false);
   const pathname = usePathname();
@@ -482,6 +488,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
 
   // Solo tiene sentido para usuarios con perfil de empleado (los que ven "Mi Perfil").
   const canMiPerfil = hasPermission(permissions, 'mi-perfil') || !!user?.employeeId;
+  const canHrInbox = user?.role === 'ADMIN' || user?.role === 'RRHH';
 
   // Estado de la integracion con la empresa socia (para mostrar/ocultar sus items)
   useEffect(() => {
@@ -515,18 +522,38 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
     return () => { clearInterval(t); window.removeEventListener('trinity-client-orders-changed', load); };
   }, [canClientOrders, pathname]);
 
-  // Conteo de pendientes de "Mi Perfil". Se refresca al cambiar de ruta (p.ej. tras
-  // dar acuse en /mi-perfil y volver a otra pantalla). Si el usuario no tiene perfil, 0.
+  // Conteo de pendientes de "Mi Perfil" (notificaciones + respuestas sin leer del buzón RRHH).
   useEffect(() => {
     if (!canMiPerfil) { setHasPerfil(false); setMiPerfilPending(0); return; }
-    fetch('/api/proxy/me/resumen')
+    const load = () => fetch('/api/proxy/me/resumen')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) { setHasPerfil(true); setMiPerfilPending(d.notificacionesPendientes ?? 0); }
-        else { setHasPerfil(false); setMiPerfilPending(0); }
+        if (d) {
+          setHasPerfil(true);
+          setMiPerfilPending((d.notificacionesPendientes ?? 0) + (d.buzonPendientes ?? 0));
+        } else {
+          setHasPerfil(false);
+          setMiPerfilPending(0);
+        }
       })
       .catch(() => { setHasPerfil(false); setMiPerfilPending(0); });
+    load();
+    window.addEventListener('trinity-mi-perfil-changed', load);
+    return () => { window.removeEventListener('trinity-mi-perfil-changed', load); };
   }, [canMiPerfil, pathname]);
+
+  // Conteo de hilos con mensajes sin leer en el Buzón Confidencial RRHH (solo ADMIN y RRHH).
+  useEffect(() => {
+    if (!canHrInbox) { setHrInboxUnread(0); return; }
+    const load = () => fetch('/api/proxy/hr-inbox/admin/unread-count')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHrInboxUnread(d?.count ?? 0))
+      .catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener('trinity-hr-inbox-changed', load);
+    return () => { clearInterval(t); window.removeEventListener('trinity-hr-inbox-changed', load); };
+  }, [canHrInbox, pathname]);
 
   // Conteo de alertas de recepciones de compra (por vencer / vencidas / atrasadas).
   const canReceptions = purchaseReceptionOn && hasPermission(permissions, 'recepciones-compra');
@@ -611,7 +638,8 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
         (!it.integrationOnly || integrationOn) && (!it.scanDispatchOnly || scanDispatchOn) && (!it.almacenOpsOnly || almacenOpsOn) &&
         (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) && (!it.purchaseReceptionOnly || purchaseReceptionOn) &&
         (!it.strictPermission || hasItemPerm(it.permission)) &&
-        (!it.adminOnly || user?.role === 'ADMIN'));
+        (!it.adminOnly || user?.role === 'ADMIN') &&
+        (!it.hrInboxOnly || user?.role === 'ADMIN' || user?.role === 'RRHH'));
     if (section.key === 'settings' || section.key === 'reports') return gate(section.items);
     // "Mi Perfil" se muestra a cualquier usuario con empleado vinculado (cajero, vendedor,
     // etc.) o al rol EMPLOYEE (que trae el permiso mi-perfil). Sin empleado vinculado, no sale.
@@ -767,7 +795,9 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
               >
                 <span className={`relative flex-shrink-0 ${hasActiveItem ? 'text-green-400' : ''}`}>
                   {section.icon}
-                  {((section.key === 'mi-perfil' && miPerfilPending > 0) || (section.key === 'store' && onlineOrdersPending > 0)) && (
+                  {((section.key === 'mi-perfil' && miPerfilPending > 0) ||
+                    (section.key === 'store' && onlineOrdersPending > 0) ||
+                    (section.key === 'payroll' && hrInboxUnread > 0)) && (
                     <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-900" />
                   )}
                 </span>
@@ -782,6 +812,11 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
                     {section.key === 'store' && onlineOrdersPending > 0 && !isOpen && (
                       <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
                         {onlineOrdersPending > 9 ? '9+' : onlineOrdersPending}
+                      </span>
+                    )}
+                    {section.key === 'payroll' && hrInboxUnread > 0 && !isOpen && (
+                      <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                        {hrInboxUnread > 9 ? '9+' : hrInboxUnread}
                       </span>
                     )}
                     <ChevronDown
@@ -830,6 +865,11 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
                         {item.href === '/purchases/receptions' && receptionsAlertCount > 0 && (
                           <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
                             {receptionsAlertCount > 9 ? '9+' : receptionsAlertCount}
+                          </span>
+                        )}
+                        {item.href === '/rrhh/buzon' && hrInboxUnread > 0 && (
+                          <span className="ml-auto min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                            {hrInboxUnread > 9 ? '9+' : hrInboxUnread}
                           </span>
                         )}
                       </Link>
