@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, forwardRef } from '@nestjs/common';
 import { IvaType } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ExpenseBudgetService } from '../expenses/expense-budget.service';
 import {
   resolveBregaPct,
   effectiveCost,
@@ -66,7 +67,25 @@ interface NetInvoiceRow {
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Inject(forwardRef(() => ExpenseBudgetService))
+    private readonly expenseBudgetService: ExpenseBudgetService,
+  ) {}
+
+  // Helper compartido para Presupuesto Mensual de Gastos: reutiliza exactamente
+  // getNetInvoiceRows (Ventas netas) y getProfit (Ganancia operativa) para cuadre 1:1.
+  async getPeriodSalesAndProfit(dateRange: { gte: Date; lte: Date }) {
+    const [netRows, profit] = await Promise.all([
+      this.getNetInvoiceRows(dateRange),
+      this.getProfit(dateRange),
+    ]);
+    const sales = this.summarizeSales(netRows);
+    return {
+      netSalesUsd: sales.totalUsd,
+      profitUsd: profit.profitUsd,
+    };
+  }
 
   async getGerencial(fromStr?: string, toStr?: string) {
     // Rango anclado al dia-calendario de Caracas (ver helpers arriba).
@@ -112,6 +131,7 @@ export class DashboardService {
       newCustomers,
       prevNewCustomers,
       salesByBrecha,
+      expenseBudget,
     ] = await Promise.all([
       this.getNetInvoiceRows(dateRange),
       this.getNetInvoiceRows(prevDateRange),
@@ -143,6 +163,8 @@ export class DashboardService {
       this.getNewCustomers(prevDateRange),
       // Ventas de productos CON brecha vs SIN brecha (monto y %) del periodo.
       this.getSalesByBrecha(dateRange),
+      // Presupuesto mensual de gastos del mes del `to` (null si opt-in apagado).
+      this.expenseBudgetService.getDashboardBudgetSummary(toYmd.slice(0, 7)),
     ]);
 
     // Derivados sincronos de las filas netas por factura (sin mas consultas).
@@ -186,7 +208,7 @@ export class DashboardService {
       salesByCategory,
       salesByFiscalType,
       cashSummary,
-      expenses,
+      expenses: { ...expenses, budget: expenseBudget },
       // receivables = saldo por cobrar (foto actual) + cobros DEL PERIODO (collectedUsd/Bs/Count).
       receivables: { ...receivables, ...collections },
       // payables = saldo por pagar (foto actual) + pagos DEL PERIODO (paidUsd/Bs/Count).

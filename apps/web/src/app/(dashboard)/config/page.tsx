@@ -121,6 +121,8 @@ interface CompanyConfig {
   purchaseReceptionEnabled: boolean;
   warehouseCertSlaHours: number;
   purchaseEntrySlaHours: number;
+  expenseBudgetEnabled: boolean;
+  expenseBudgetGrowthPct: number;
   defaultCustomerId: string;
   retentionProvidencia: string;
   retentionNextNumber: number;
@@ -174,6 +176,8 @@ export default function ConfigPage() {
     purchaseReceptionEnabled: false,
     warehouseCertSlaHours: 72,
     purchaseEntrySlaHours: 24,
+    expenseBudgetEnabled: false,
+    expenseBudgetGrowthPct: 8,
     defaultCustomerId: '',
     retentionProvidencia: 'SNAT/2025/000054',
     retentionNextNumber: 1,
@@ -352,6 +356,8 @@ export default function ConfigPage() {
           purchaseReceptionEnabled: data.purchaseReceptionEnabled ?? false,
           warehouseCertSlaHours: data.warehouseCertSlaHours ?? 72,
           purchaseEntrySlaHours: data.purchaseEntrySlaHours ?? 24,
+          expenseBudgetEnabled: data.expenseBudgetEnabled ?? false,
+          expenseBudgetGrowthPct: data.expenseBudgetGrowthPct ?? 8,
           defaultCustomerId: data.defaultCustomerId || '',
           retentionProvidencia: data.retentionProvidencia || 'SNAT/2025/000054',
           retentionNextNumber: data.retentionNextNumber ?? 1,
@@ -456,6 +462,8 @@ export default function ConfigPage() {
           purchaseReceptionEnabled: config.purchaseReceptionEnabled,
           warehouseCertSlaHours: Number(config.warehouseCertSlaHours) || 72,
           purchaseEntrySlaHours: Number(config.purchaseEntrySlaHours) || 24,
+          expenseBudgetEnabled: config.expenseBudgetEnabled,
+          expenseBudgetGrowthPct: Number(config.expenseBudgetGrowthPct) || 0,
           defaultCustomerId: config.defaultCustomerId || null,
           retentionProvidencia: config.retentionProvidencia,
           retentionNextNumber: Number(config.retentionNextNumber),
@@ -1348,6 +1356,36 @@ export default function ConfigPage() {
                   <p className="text-xs text-slate-500">Al cobrar una factura a un cliente marcado como &quot;empresa del grupo&quot; se registra un gasto al costo (categoria &quot;Autoconsumo Grupo&quot;). Apagado = la factura queda como una venta normal</p>
                 </div>
               </label>
+              <div className="space-y-2.5">
+                <label className="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={config.expenseBudgetEnabled}
+                    onChange={(e) => handleChange('expenseBudgetEnabled', e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-green-500 focus:ring-green-500/40"
+                  />
+                  <div>
+                    <span className="text-sm text-white">Presupuesto mensual de gastos</span>
+                    <p className="text-xs text-slate-500">Habilita Gastos → Presupuesto y las alertas de control (reserva de crecimiento sobre ventas netas del mes anterior, tope de gastos y techo de ganancia)</p>
+                  </div>
+                </label>
+                {config.expenseBudgetEnabled && (
+                  <div className="ml-7 p-3 rounded-lg bg-slate-900/60 border border-slate-700/60 max-w-sm">
+                    <label className="block text-xs text-slate-400 mb-1">
+                      Reserva de crecimiento (% sobre Ventas netas mes anterior)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={100}
+                      value={config.expenseBudgetGrowthPct}
+                      onChange={(e) => handleChange('expenseBudgetGrowthPct', Number(e.target.value))}
+                      className="w-28 px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-sm font-mono"
+                    />
+                  </div>
+                )}
+              </div>
               <label className="flex items-center gap-3 cursor-pointer">
                 <input
                   type="checkbox"

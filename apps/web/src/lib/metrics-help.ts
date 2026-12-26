@@ -260,7 +260,7 @@ const DASHBOARD_HELP: MetricHelp[] = [
     seccion: 'Cuentas y caja',
     titulo: 'Gastos del período',
     formula: 'Σ gastos registrados con fecha en el período, por categoría',
-    explicacion: 'La gráfica "Ingresos vs Gastos" usa los Ingresos del Resumen de caja.',
+    explicacion: 'La gráfica "Ingresos vs Gastos" usa los Ingresos del Resumen de caja. Si el Presupuesto mensual de gastos está activo, muestra el avance del mes contra el tope asignado (Ganancia mes ant. − % Crecimiento) y alerta si supera el presupuesto o toda la ganancia del mes anterior.',
   },
 
   // Gráficas

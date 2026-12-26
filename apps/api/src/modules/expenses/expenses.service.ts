@@ -30,8 +30,19 @@ export class ExpensesService {
     if (user.role !== UserRole.ADMIN) {
       throw new ForbiddenException('Solo ADMIN puede crear categorías de gastos');
     }
+    const excludeFromBudget = !!dto.excludeFromBudget;
+    const defaultBudgetPct = excludeFromBudget ? 0 : Math.round((dto.defaultBudgetPct ?? 0) * 100) / 100;
+    if (defaultBudgetPct > 0) {
+      await this.assertBudgetPctFits(defaultBudgetPct);
+    }
     return this.prisma.expenseCategory.create({
-      data: { name: dto.name, description: dto.description, expenseType: dto.expenseType || 'EXTRAORDINARY' },
+      data: {
+        name: dto.name,
+        description: dto.description,
+        expenseType: dto.expenseType || 'EXTRAORDINARY',
+        excludeFromBudget,
+        defaultBudgetPct,
+      },
     });
   }
 
@@ -39,10 +50,44 @@ export class ExpensesService {
     if (user.role !== UserRole.ADMIN) {
       throw new ForbiddenException('Solo ADMIN puede editar categorías de gastos');
     }
+    const current = await this.prisma.expenseCategory.findUnique({ where: { id } });
+    if (!current) throw new NotFoundException('Categoría no encontrada');
+    const nextExclude = dto.excludeFromBudget !== undefined ? !!dto.excludeFromBudget : current.excludeFromBudget;
+    const nextPct = nextExclude
+      ? 0
+      : dto.defaultBudgetPct !== undefined
+      ? Math.round(dto.defaultBudgetPct * 100) / 100
+      : current.defaultBudgetPct;
+    if (current.isActive && !nextExclude && nextPct > 0) {
+      await this.assertBudgetPctFits(nextPct, id);
+    }
     return this.prisma.expenseCategory.update({
       where: { id },
-      data: dto,
+      data: {
+        ...(dto.name !== undefined ? { name: dto.name } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(dto.expenseType !== undefined ? { expenseType: dto.expenseType } : {}),
+        ...(dto.excludeFromBudget !== undefined ? { excludeFromBudget: nextExclude } : {}),
+        ...(dto.defaultBudgetPct !== undefined || nextExclude ? { defaultBudgetPct: nextPct } : {}),
+      },
     });
+  }
+
+  private async assertBudgetPctFits(newPct: number, excludeCategoryId?: string) {
+    const others = await this.prisma.expenseCategory.aggregate({
+      where: {
+        isActive: true,
+        excludeFromBudget: false,
+        ...(excludeCategoryId ? { id: { not: excludeCategoryId } } : {}),
+      },
+      _sum: { defaultBudgetPct: true },
+    });
+    const total = Math.round(((others._sum.defaultBudgetPct || 0) + newPct) * 100) / 100;
+    if (total > 100.0001) {
+      throw new BadRequestException(
+        'La suma de porcentajes de presupuesto (' + total + '%) superaria el 100%. Ajuste otras categorias primero.',
+      );
+    }
   }
 
   async toggleCategoryActive(id: string, user: { role: UserRole }) {

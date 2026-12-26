@@ -200,6 +200,19 @@ export class UpdateCompanyConfigDto {
   @Max(720)
   purchaseEntrySlaHours?: number;
 
+  // Opt-in por empresa: presupuesto mensual de gastos basado en ventas netas y ganancia del mes anterior.
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsBoolean()
+  expenseBudgetEnabled?: boolean;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Max(100)
+  expenseBudgetGrowthPct?: number;
+
   @ApiProperty({ required: false, nullable: true })
   @IsOptional()
   @ValidateIf((_, value) => value !== null)

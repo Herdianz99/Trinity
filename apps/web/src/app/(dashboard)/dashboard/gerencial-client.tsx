@@ -84,6 +84,22 @@ interface DashboardData {
     totalUsd: number;
     totalBs: number;
     byCategory: { categoryName: string; totalUsd: number }[];
+    budget?: {
+      yearMonth: string;
+      prevYearMonth: string;
+      isLocked: boolean;
+      budgetUsd: number;
+      profitCeilingUsd: number;
+      growthReserveUsd: number;
+      spentUsd: number;
+      excludedSpentUsd: number;
+      remainingBudgetUsd: number;
+      overBudgetUsd: number;
+      overProfitUsd: number;
+      usedBudgetPct: number;
+      alertLevel: 'OK' | 'NEAR_BUDGET' | 'OVER_BUDGET' | 'OVER_PROFIT';
+      exceededCategoriesCount: number;
+    } | null;
   };
   receivables: {
     totalPendingUsd: number;
@@ -1214,7 +1230,35 @@ export default function DashboardGerencialClient() {
 
           {/* ═══ Row 6: Expenses ═══ */}
           <div className="bg-slate-800/50 border border-slate-700/50 rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-slate-300 mb-4">Gastos del Período</h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-semibold text-slate-300">Gastos del Período</h3>
+              {data.expenses.budget && (() => {
+                const eb = data.expenses.budget!;
+                const badgeClass =
+                  eb.alertLevel === 'OVER_PROFIT'
+                    ? 'bg-red-500/20 border-red-500/40 text-red-300 hover:bg-red-500/30'
+                    : eb.alertLevel === 'OVER_BUDGET'
+                    ? 'bg-orange-500/20 border-orange-500/40 text-orange-300 hover:bg-orange-500/30'
+                    : eb.alertLevel === 'NEAR_BUDGET'
+                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25';
+                const statusText =
+                  eb.alertLevel === 'OVER_PROFIT'
+                    ? `Alerta 2: superó ganancia ant. (+$${fmt(eb.overProfitUsd)})`
+                    : eb.alertLevel === 'OVER_BUDGET'
+                    ? `Alerta 1: excedió presupuesto (+$${fmt(eb.overBudgetUsd)})`
+                    : `Presup. mes: ${fmt(eb.usedBudgetPct)}% ($${fmt(eb.spentUsd)} / $${fmt(eb.budgetUsd)})`;
+                return (
+                  <Link
+                    href="/expenses/budget"
+                    className={`text-xs font-medium px-2.5 py-1 rounded-lg border transition-colors tabular-nums ${badgeClass}`}
+                    title={`Presupuesto ${eb.yearMonth} (techo gastos $${fmt(eb.budgetUsd)} · techo ganancia ant. $${fmt(eb.profitCeilingUsd)})`}
+                  >
+                    {statusText}
+                  </Link>
+                );
+              })()}
+            </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {/* Summary */}
               <div>

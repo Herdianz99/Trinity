@@ -17,6 +17,8 @@ interface ExpenseCategory {
   name: string;
   description: string | null;
   expenseType: string; // FIXED | EXTRAORDINARY
+  excludeFromBudget?: boolean;
+  defaultBudgetPct?: number;
   isActive: boolean;
   isDefault: boolean;
   createdAt: string;
@@ -30,6 +32,8 @@ export default function ExpenseCategoriesPage() {
   const [formName, setFormName] = useState('');
   const [formDescription, setFormDescription] = useState('');
   const [formType, setFormType] = useState('EXTRAORDINARY');
+  const [formExcludeBudget, setFormExcludeBudget] = useState(false);
+  const [formBudgetPct, setFormBudgetPct] = useState('');
   const [processing, setProcessing] = useState(false);
   const [message, setMessage] = useState<{ type: string; text: string } | null>(null);
   const [userRole, setUserRole] = useState('');
@@ -71,6 +75,8 @@ export default function ExpenseCategoriesPage() {
     setFormName('');
     setFormDescription('');
     setFormType('EXTRAORDINARY');
+    setFormExcludeBudget(false);
+    setFormBudgetPct('');
     setModalOpen(true);
   }
 
@@ -79,6 +85,8 @@ export default function ExpenseCategoriesPage() {
     setFormName(cat.name);
     setFormDescription(cat.description || '');
     setFormType(cat.expenseType || 'EXTRAORDINARY');
+    setFormExcludeBudget(!!cat.excludeFromBudget);
+    setFormBudgetPct(cat.defaultBudgetPct && cat.defaultBudgetPct > 0 ? String(cat.defaultBudgetPct) : '');
     setModalOpen(true);
   }
 
@@ -86,7 +94,14 @@ export default function ExpenseCategoriesPage() {
     e.preventDefault();
     setProcessing(true);
     try {
-      const body = { name: formName, description: formDescription || undefined, expenseType: formType };
+      const pctNum = formExcludeBudget ? 0 : Math.max(0, parseFloat(formBudgetPct) || 0);
+      const body = {
+        name: formName,
+        description: formDescription || undefined,
+        expenseType: formType,
+        excludeFromBudget: formExcludeBudget,
+        defaultBudgetPct: pctNum,
+      };
       const url = editing ? `/api/proxy/expense-categories/${editing.id}` : '/api/proxy/expense-categories';
       const method = editing ? 'PATCH' : 'POST';
 
@@ -172,6 +187,7 @@ export default function ExpenseCategoriesPage() {
               <th className="text-left px-4 py-3 text-slate-400 font-medium">Nombre</th>
               <th className="text-left px-4 py-3 text-slate-400 font-medium">Descripcion</th>
               <th className="text-center px-4 py-3 text-slate-400 font-medium">Tipo</th>
+              <th className="text-center px-4 py-3 text-slate-400 font-medium">Presupuesto</th>
               <th className="text-center px-4 py-3 text-slate-400 font-medium">Predefinida</th>
               <th className="text-center px-4 py-3 text-slate-400 font-medium">Estado</th>
               <th className="text-center px-4 py-3 text-slate-400 font-medium">Acciones</th>
@@ -179,9 +195,9 @@ export default function ExpenseCategoriesPage() {
           </thead>
           <tbody>
             {loading ? (
-              <tr><td colSpan={6} className="text-center py-12"><Loader2 className="animate-spin inline-block text-slate-500" size={24} /></td></tr>
+              <tr><td colSpan={7} className="text-center py-12"><Loader2 className="animate-spin inline-block text-slate-500" size={24} /></td></tr>
             ) : categories.length === 0 ? (
-              <tr><td colSpan={6} className="text-center py-12 text-slate-500">No hay categorias</td></tr>
+              <tr><td colSpan={7} className="text-center py-12 text-slate-500">No hay categorias</td></tr>
             ) : (
               categories.map((cat) => (
                 <tr key={cat.id} className="border-b border-slate-700/30 hover:bg-slate-800/40 transition-colors">
@@ -195,6 +211,19 @@ export default function ExpenseCategoriesPage() {
                     }`}>
                       {cat.expenseType === 'FIXED' ? 'Fijo' : 'Extraordinario'}
                     </span>
+                  </td>
+                  <td className="px-4 py-3 text-center">
+                    {cat.excludeFromBudget ? (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                        Excluida
+                      </span>
+                    ) : cat.defaultBudgetPct && cat.defaultBudgetPct > 0 ? (
+                      <span className="px-2 py-0.5 rounded-full text-xs font-mono font-medium bg-emerald-500/10 text-emerald-300 border border-emerald-500/30">
+                        {cat.defaultBudgetPct}%
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500">Otros</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-center">
                     {cat.isDefault && (
@@ -277,6 +306,38 @@ export default function ExpenseCategoriesPage() {
                 <p className="text-[11px] text-slate-500 mt-1">
                   Los gastos fijos son recurrentes (alquiler, sueldos, servicios); los extraordinarios son eventuales.
                 </p>
+              </div>
+              <div className="rounded-xl bg-slate-800/50 border border-slate-700/60 p-3.5 space-y-3">
+                <label className="flex items-center gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formExcludeBudget}
+                    onChange={(e) => {
+                      setFormExcludeBudget(e.target.checked);
+                      if (e.target.checked) setFormBudgetPct('');
+                    }}
+                    className="w-4 h-4 rounded border-slate-600 bg-slate-700 text-amber-500"
+                  />
+                  <div>
+                    <span className="text-xs font-medium text-slate-200">Excluir del presupuesto mensual</span>
+                    <p className="text-[11px] text-slate-500">No suma al consumo ni dispara alertas (ej. Autoconsumo, remodelaciones)</p>
+                  </div>
+                </label>
+                {!formExcludeBudget && (
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">% del presupuesto mensual (opcional)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={100}
+                      value={formBudgetPct}
+                      onChange={(e) => setFormBudgetPct(e.target.value)}
+                      placeholder="0 = entra en bolsa Otros / Sin asignar"
+                      className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 text-sm font-mono"
+                    />
+                  </div>
+                )}
               </div>
               <button
                 type="submit"

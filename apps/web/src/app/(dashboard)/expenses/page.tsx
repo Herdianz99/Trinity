@@ -1,6 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import {
   Wallet,
   Search,
@@ -18,12 +19,24 @@ import {
   FileSpreadsheet,
   ChevronDown,
   Layers,
+  PiggyBank,
+  AlertTriangle,
+  AlertOctagon,
+  ArrowRight,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import DynamicKeyModal from '@/components/dynamic-key-modal';
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
 } from '@/components/ui/dropdown-menu';
+import {
+  currentLocalYearMonth,
+  fmtPct,
+  fmtUsd,
+  formatYearMonthEs,
+  MonthlyExpenseBudgetView,
+  simulateExpenseImpactClient,
+} from './budget/_components/types';
 
 interface Expense {
   id: string;
@@ -74,6 +87,8 @@ export default function ExpensesPage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [budgetView, setBudgetView] = useState<MonthlyExpenseBudgetView | null>(null);
+  const [modalBudgetView, setModalBudgetView] = useState<MonthlyExpenseBudgetView | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -163,6 +178,18 @@ export default function ExpensesPage() {
     }
   }, [page, categoryId, search, from, to]);
 
+  const budgetMonth = (to || from || '').slice(0, 7) || currentLocalYearMonth();
+
+  const fetchBudget = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/proxy/expenses/budget?month=${budgetMonth}`);
+      if (res.ok) {
+        const data: MonthlyExpenseBudgetView = await res.json();
+        setBudgetView(data);
+      }
+    } catch {}
+  }, [budgetMonth]);
+
   const fetchSummary = useCallback(async () => {
     try {
       const params = new URLSearchParams();
@@ -203,7 +230,44 @@ export default function ExpensesPage() {
       .then(data => { const list = Array.isArray(data) ? data : data.data || []; setSuppliers(list); })
       .catch(() => {});
   }, [fetchCategories, fetchRate]);
-  useEffect(() => { fetchExpenses(); fetchSummary(); }, [fetchExpenses, fetchSummary]);
+  useEffect(() => { fetchExpenses(); fetchSummary(); fetchBudget(); }, [fetchExpenses, fetchSummary, fetchBudget]);
+
+  // Si el modal tiene una fecha de otro mes distinto al del filtro, cargar el presupuesto de ese mes
+  const formMonth = (formData.date || '').slice(0, 7);
+  useEffect(() => {
+    if (!modalOpen || !budgetView?.enabled || !formMonth) {
+      setModalBudgetView(null);
+      return;
+    }
+    if (formMonth === budgetView.budget.yearMonth) {
+      setModalBudgetView(budgetView);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/proxy/expenses/budget?month=${formMonth}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d) setModalBudgetView(d);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [modalOpen, budgetView, formMonth]);
+
+  const modalBudgetImpact = useMemo(() => {
+    const activeBudget = modalBudgetView || budgetView;
+    if (!modalOpen || !activeBudget?.enabled) return null;
+    const amt = parseFloat(formData.amountUsd);
+    if (!formData.categoryId || !Number.isFinite(amt) || amt <= 0) return null;
+    const prevSameMonth =
+      editingExpense &&
+      editingExpense.categoryId === formData.categoryId &&
+      editingExpense.date.slice(0, 7) === activeBudget.budget.yearMonth
+        ? editingExpense.amountUsd
+        : 0;
+    return simulateExpenseImpactClient(activeBudget.budget, formData.categoryId, amt, prevSameMonth);
+  }, [modalOpen, modalBudgetView, budgetView, formData.categoryId, formData.amountUsd, editingExpense]);
 
   useEffect(() => {
     if (message) {
@@ -364,6 +428,7 @@ export default function ExpensesPage() {
       setModalOpen(false);
       fetchExpenses();
       fetchSummary();
+      fetchBudget();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -387,6 +452,7 @@ export default function ExpensesPage() {
       setMessage({ type: 'success', text: 'Gasto eliminado' });
       fetchExpenses();
       fetchSummary();
+      fetchBudget();
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -475,6 +541,81 @@ export default function ExpensesPage() {
           {message.text}
         </div>
       )}
+
+      {/* Presupuesto mensual compacto (opt-in) */}
+      {budgetView?.enabled && (() => {
+        const b = budgetView.budget;
+        const isCritical = b.alertLevel === 'OVER_PROFIT';
+        const isOver = b.alertLevel === 'OVER_BUDGET';
+        const isNear = b.alertLevel === 'NEAR_BUDGET';
+        return (
+          <div
+            className={`rounded-xl border p-4 space-y-2.5 ${
+              isCritical
+                ? 'bg-red-500/10 border-red-500/40'
+                : isOver
+                ? 'bg-orange-500/10 border-orange-500/40'
+                : isNear
+                ? 'bg-amber-500/10 border-amber-500/35'
+                : 'bg-slate-800/50 border-slate-700/60'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                {isCritical ? (
+                  <AlertOctagon size={16} className="text-red-400 shrink-0" />
+                ) : isOver || isNear ? (
+                  <AlertTriangle size={16} className={isOver ? 'text-orange-400 shrink-0' : 'text-amber-400 shrink-0'} />
+                ) : (
+                  <PiggyBank size={16} className="text-emerald-400 shrink-0" />
+                )}
+                <span className="font-semibold text-slate-100">
+                  Presupuesto {formatYearMonthEs(b.yearMonth)}:
+                </span>
+                <span className="font-mono text-white font-bold">${fmtUsd(b.spentUsd)}</span>
+                <span className="text-slate-400">
+                  / ${fmtUsd(b.budgetUsd)} ({fmtPct(b.usedBudgetPct)}%)
+                </span>
+                {isCritical && (
+                  <span className="px-2 py-0.5 rounded-full bg-red-500/20 border border-red-500/40 text-red-300 font-semibold text-[11px]">
+                    Alerta 2: Supero ganancia ant. (${fmtUsd(b.profitCeilingUsd)})
+                  </span>
+                )}
+                {isOver && (
+                  <span className="px-2 py-0.5 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-300 font-semibold text-[11px]">
+                    Alerta 1: Excedido en ${fmtUsd(b.overBudgetUsd)}
+                  </span>
+                )}
+                {b.exceededCategoriesCount > 0 && (
+                  <span className="text-[11px] text-rose-300 font-medium">
+                    · {b.exceededCategoriesCount} cat. excedida{b.exceededCategoriesCount !== 1 ? 's' : ''}
+                  </span>
+                )}
+              </div>
+              <Link
+                href="/expenses/budget"
+                className="text-xs font-medium text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+              >
+                Ver detalle <ArrowRight size={13} />
+              </Link>
+            </div>
+            <div className="h-1.5 rounded-full bg-slate-900/80 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all ${
+                  isCritical
+                    ? 'bg-red-500'
+                    : isOver
+                    ? 'bg-orange-500'
+                    : isNear
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, b.usedBudgetPct)}%` }}
+              />
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Summary Cards */}
       {summary && (
@@ -789,6 +930,50 @@ export default function ExpensesPage() {
                       />
                     </div>
                   </div>
+                  {/* Aviso preventivo en vivo contra el presupuesto mensual (no bloqueante) */}
+                  {modalBudgetImpact && (modalBudgetImpact.excluded || modalBudgetImpact.exceedsProfit || modalBudgetImpact.exceedsBudget || modalBudgetImpact.categoryExceeded) && (
+                    <div
+                      className={`rounded-lg border px-3 py-2.5 text-xs space-y-1 ${
+                        modalBudgetImpact.excluded
+                          ? 'bg-slate-800/60 border-slate-600/60 text-slate-300'
+                          : modalBudgetImpact.exceedsProfit
+                          ? 'bg-red-500/15 border-red-500/40 text-red-200'
+                          : modalBudgetImpact.exceedsBudget
+                          ? 'bg-orange-500/15 border-orange-500/40 text-orange-200'
+                          : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                      }`}
+                    >
+                      {modalBudgetImpact.excluded ? (
+                        <p>
+                          <strong>Categoria excluida del presupuesto:</strong> este gasto no afecta el tope mensual.
+                        </p>
+                      ) : (
+                        <>
+                          {modalBudgetImpact.exceedsProfit && (
+                            <p className="font-semibold flex items-center gap-1.5">
+                              <AlertOctagon size={14} className="shrink-0 text-red-400" />
+                              Alerta 2: con este gasto el mes supera toda la ganancia del mes anterior (exceso ${fmtUsd(modalBudgetImpact.overProfitUsd)}).
+                            </p>
+                          )}
+                          {!modalBudgetImpact.exceedsProfit && modalBudgetImpact.exceedsBudget && (
+                            <p className="font-semibold flex items-center gap-1.5">
+                              <AlertTriangle size={14} className="shrink-0 text-orange-400" />
+                              Alerta 1: con este gasto se excede el presupuesto mensual en ${fmtUsd(modalBudgetImpact.overBudgetUsd)}.
+                            </p>
+                          )}
+                          {modalBudgetImpact.categoryExceeded && (
+                            <p className="flex items-center gap-1.5">
+                              <AlertTriangle size={13} className="shrink-0" />
+                              {modalBudgetImpact.isUnassignedPool ? 'La bolsa Otros / Sin asignar' : `La categoria ${modalBudgetImpact.categoryName}`}{' '}
+                              quedaria en ${fmtUsd(modalBudgetImpact.projectedCategorySpentUsd)} sobre un tope de $
+                              {fmtUsd(modalBudgetImpact.categoryAllocatedUsd)} (+${fmtUsd(modalBudgetImpact.categoryOverrunUsd)}).
+                            </p>
+                          )}
+                          <p className="text-[11px] opacity-80">Aviso preventivo — puedes registrar el gasto normalmente.</p>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
                       Tasa a cobrar (Bs/USD)

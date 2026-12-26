@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Body,
@@ -18,8 +19,11 @@ import { ExpensesService } from './expenses.service';
 import { ExpenseReportPdfService } from './expense-report-pdf.service';
 import { ExpenseReportExcelService } from './expense-report-excel.service';
 import { ExpensePdfService } from './expense-pdf.service';
+import { ExpenseBudgetService } from './expense-budget.service';
+import { ExpenseBudgetReportService } from './expense-budget-report.service';
 import { CreateExpenseDto } from './dto/create-expense.dto';
 import { CreateExpenseCategoryDto } from './dto/create-expense-category.dto';
+import { LockMonthlyBudgetDto, UpdateBudgetTemplateDto } from './dto/expense-budget.dto';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 
 @ApiTags('Expenses')
@@ -32,6 +36,8 @@ export class ExpensesController {
     private readonly reportPdfService: ExpenseReportPdfService,
     private readonly reportExcelService: ExpenseReportExcelService,
     private readonly pdfService: ExpensePdfService,
+    private readonly budgetService: ExpenseBudgetService,
+    private readonly budgetReportService: ExpenseBudgetReportService,
   ) {}
 
   // ============ CATEGORIES ============
@@ -138,6 +144,62 @@ export class ExpensesController {
     res!.set({
       'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'Content-Disposition': `attachment; filename="reporte-gastos.xlsx"`,
+      'Content-Length': buffer.length,
+    });
+    res!.end(buffer);
+  }
+
+  // ============ MONTHLY BUDGET ============
+
+  @Get('expenses/budget')
+  getMonthBudget(@Query('month') month?: string) {
+    return this.budgetService.getMonthBudget(month);
+  }
+
+  @Put('expenses/budget/template')
+  updateBudgetTemplate(
+    @Body() dto: UpdateBudgetTemplateDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.budgetService.updateTemplate(dto, user);
+  }
+
+  @Put('expenses/budget/:yearMonth/lock')
+  lockMonthBudget(
+    @Param('yearMonth') yearMonth: string,
+    @Body() dto: LockMonthlyBudgetDto,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.budgetService.lockMonth(yearMonth, dto, user);
+  }
+
+  @Delete('expenses/budget/:yearMonth/lock')
+  unlockMonthBudget(
+    @Param('yearMonth') yearMonth: string,
+    @CurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.budgetService.unlockMonth(yearMonth, user);
+  }
+
+  @Get('expenses/budget/pdf')
+  async getBudgetPdf(@Query('month') month?: string, @Res() res?: Response) {
+    const buffer = await this.budgetReportService.generatePdf(month);
+    const slug = (month || 'mes-actual').replace(/[^0-9a-zA-Z-]/g, '');
+    res!.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="presupuesto-gastos-${slug}.pdf"`,
+      'Content-Length': buffer.length,
+    });
+    res!.end(buffer);
+  }
+
+  @Get('expenses/budget/xlsx')
+  async getBudgetXlsx(@Query('month') month?: string, @Res() res?: Response) {
+    const buffer = await this.budgetReportService.generateXlsx(month);
+    const slug = (month || 'mes-actual').replace(/[^0-9a-zA-Z-]/g, '');
+    res!.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="presupuesto-gastos-${slug}.xlsx"`,
       'Content-Length': buffer.length,
     });
     res!.end(buffer);

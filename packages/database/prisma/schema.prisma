@@ -352,6 +352,9 @@ model CompanyConfig {
   purchaseReceptionEnabled       Boolean  @default(false)
   warehouseCertSlaHours          Int      @default(72)
   purchaseEntrySlaHours          Int      @default(24)
+  // Opt-in por empresa: presupuesto mensual de gastos basado en ventas netas y ganancia del mes anterior.
+  expenseBudgetEnabled           Boolean  @default(false)
+  expenseBudgetGrowthPct         Float    @default(8)
   // Datos de Pago Movil que la tienda online muestra en el checkout (van en store/meta.json).
   // Se editan en Tienda > Personalizacion. Vacio = la tienda usa sus datos por defecto.
   storePagoMovilBank             String?
@@ -460,6 +463,7 @@ model User {
   truckTripsCreated       TruckTrip[]            @relation("TruckTripCreatedBy")
   truckTripsClosed        TruckTrip[]            @relation("TruckTripClosedBy")
   combosCreated           Combo[]                @relation("ComboCreator")
+  lockedExpenseBudgets    ExpenseMonthlyBudget[] @relation("ExpenseBudgetLockedBy")
   createdAt               DateTime               @default(now())
   updatedAt               DateTime               @updatedAt
 }
@@ -2348,12 +2352,52 @@ model ExpenseCategory {
   description String?
   // Clasificacion del gasto: FIXED (fijo/recurrente: alquiler, sueldos, servicios) o
   // EXTRAORDINARY (extraordinario/eventual). Se usa para agrupar y totalizar en reportes.
-  expenseType String    @default("EXTRAORDINARY") // FIXED | EXTRAORDINARY
-  isActive    Boolean   @default(true)
-  isDefault   Boolean   @default(false)
-  expenses    Expense[]
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  expenseType       String                     @default("EXTRAORDINARY") // FIXED | EXTRAORDINARY
+  // Presupuesto mensual de gastos: plantilla por defecto y exclusión (ej. Autoconsumo Grupo).
+  excludeFromBudget Boolean                    @default(false)
+  defaultBudgetPct  Float                      @default(0)
+  isActive          Boolean                    @default(true)
+  isDefault         Boolean                    @default(false)
+  expenses          Expense[]
+  budgetItems       ExpenseMonthlyBudgetItem[]
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+}
+
+// Snapshot mensual opcional cuando ADMIN fija o ajusta el presupuesto de un mes concreto.
+// Si no existe fila para un mes (YYYY-MM), el presupuesto se calcula en vivo desde el mes anterior
+// usando la plantilla global (CompanyConfig.expenseBudgetGrowthPct + ExpenseCategory.defaultBudgetPct).
+model ExpenseMonthlyBudget {
+  id                  String                     @id @default(cuid())
+  yearMonth           String                     @unique // "YYYY-MM" (ej. "2026-12")
+  prevYearMonth       String                     // "YYYY-MM" del mes anterior (ej. "2026-11")
+  prevNetSalesUsd     Float                      @default(0)
+  prevProfitUsd       Float                      @default(0)
+  growthPct           Float                      @default(8)
+  growthReserveUsd    Float                      @default(0)
+  calculatedBudgetUsd Float                      @default(0)
+  manualBudgetUsd     Float?
+  notes               String?
+  lockedById          String?
+  lockedBy            User?                      @relation("ExpenseBudgetLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  lockedAt            DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
+  items               ExpenseMonthlyBudgetItem[]
+
+  @@index([yearMonth])
+}
+
+model ExpenseMonthlyBudgetItem {
+  id                String               @id @default(cuid())
+  budgetId          String
+  budget            ExpenseMonthlyBudget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  categoryId        String
+  category          ExpenseCategory      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  pct               Float                @default(0)
+  excludeFromBudget Boolean              @default(false)
+
+  @@unique([budgetId, categoryId])
+  @@index([budgetId])
 }
 
 model Expense {

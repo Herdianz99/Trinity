@@ -71,6 +71,7 @@ import {
   Route,
   Clock,
   Inbox,
+  PiggyBank,
 } from 'lucide-react';
 import CompanySwitcher from '@/components/company-switcher';
 import OnlineOrdersAlert from '@/components/online-orders-alert';
@@ -98,6 +99,8 @@ interface MenuItem {
   combosOnly?: boolean;
   // Solo visible si la empresa activó el control de recepción de compras y SLA.
   purchaseReceptionOnly?: boolean;
+  // Solo visible si la empresa activó el presupuesto mensual de gastos (o para ADMIN).
+  expenseBudgetOnly?: boolean;
   // Exige SU permiso propio aunque el usuario tenga el de la sección.
   strictPermission?: boolean;
   // Solo visible para ADMIN.
@@ -282,6 +285,7 @@ const menuSections: MenuSection[] = [
     permission: 'expenses',
     items: [
       { label: 'Gastos', href: '/expenses', icon: <Wallet size={18} /> },
+      { label: 'Presupuesto', href: '/expenses/budget', icon: <PiggyBank size={18} />, expenseBudgetOnly: true },
       { label: 'Categorias', href: '/expenses/categories', icon: <Layers size={18} /> },
     ],
   },
@@ -470,6 +474,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   const [whatsappCampaignOn, setWhatsappCampaignOn] = useState(false);
   const [combosOn, setCombosOn] = useState(false);
   const [purchaseReceptionOn, setPurchaseReceptionOn] = useState(false);
+  const [expenseBudgetOn, setExpenseBudgetOn] = useState(false);
   const [receptionsAlertCount, setReceptionsAlertCount] = useState(0);
   const [clientOrdersUnseen, setClientOrdersUnseen] = useState(0);
   // Pedidos de la tienda online "Por verificar" (lo cuenta OnlineOrdersAlert, que además avisa).
@@ -503,7 +508,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
   useEffect(() => {
     fetch('/api/proxy/config')
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); setCombosOn(!!d?.combosEnabled); setPurchaseReceptionOn(!!d?.purchaseReceptionEnabled); })
+      .then((d) => { setCompanyName(d?.companyName || ''); setScanDispatchOn(!!d?.useScanDispatch); setAlmacenOpsOn(!!d?.useAlmacenOps); setClientPortalOn(!!d?.clientPortalEnabled); setWhatsappCampaignOn(!!d?.whatsappCampaignEnabled); setCombosOn(!!d?.combosEnabled); setPurchaseReceptionOn(!!d?.purchaseReceptionEnabled); setExpenseBudgetOn(!!d?.expenseBudgetEnabled); })
       .catch(() => {});
   }, []);
 
@@ -637,6 +642,7 @@ export default function Sidebar({ user, permissions }: SidebarProps) {
       items.filter((it) =>
         (!it.integrationOnly || integrationOn) && (!it.scanDispatchOnly || scanDispatchOn) && (!it.almacenOpsOnly || almacenOpsOn) &&
         (!it.clientPortalOnly || clientPortalOn) && (!it.whatsappCampaignOnly || whatsappCampaignOn) && (!it.combosOnly || combosOn) && (!it.purchaseReceptionOnly || purchaseReceptionOn) &&
+        (!it.expenseBudgetOnly || expenseBudgetOn) &&
         (!it.strictPermission || hasItemPerm(it.permission)) &&
         (!it.adminOnly || user?.role === 'ADMIN') &&
         (!it.hrInboxOnly || user?.role === 'ADMIN' || user?.role === 'RRHH'));
